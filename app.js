@@ -39,12 +39,23 @@ const shortDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('fr-CA
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-function toast(msg) {
+function toast(msg, undo) {
   const t = $('#toast');
   t.textContent = msg;
+  t.classList.toggle('act', !!undo);
+  if (undo) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'Annuler';
+    b.onclick = () => {
+      t.classList.remove('show', 'act');
+      undo();
+    };
+    t.append(b);
+  }
   t.classList.add('show');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('show'), 1800);
+  toast.t = setTimeout(() => t.classList.remove('show', 'act'), undo ? 4500 : 1800);
 }
 
 // ---------- Stockage (IndexedDB) ----------
@@ -1064,6 +1075,7 @@ function dayTasks(d) {
     .filter((x) => x.due === d || (d === t && x.due && x.due < t && (!x.done || x.doneOn === t)))
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '').localeCompare(b.due || ''));
 }
+const delBtn = (x) => `<button type="button" class="tdel" data-act="task-del" data-v="${x.id}" aria-label="Retirer « ${h(x.title)} »">${icon('close', 16)}</button>`;
 function tasksTile() {
   const list = dayTasks(day);
   const nd = list.filter((x) => x.done).length;
@@ -1071,8 +1083,8 @@ function tasksTile() {
       <div class="tl-top"><span class="tl-h">Tâches</span>${list.length ? `<b class="tl-n">${nd}/${list.length}</b>` : ''}</div>
       ${list.length ? `<div class="tlist">${list
         .map(
-          (x) => `<button type="button" class="trow jt ${x.done ? 'done' : ''}" data-act="task-tog" data-v="${x.id}" aria-pressed="${!!x.done}">
-          <span class="tcheck ${x.done ? 'on' : ''}">${CHECK_SVG}</span><span class="tl"><b>${h(x.title)}</b>${x.rep ? `<small class="tag">🔁 ${REP_LBL[x.rep]}</small>` : ''}${x.due && x.due < day ? `<small class="tag late">En retard</small>` : ''}</span></button>`,
+          (x) => `<div class="trw"><button type="button" class="trow jt ${x.done ? 'done' : ''}" data-act="task-tog" data-v="${x.id}" aria-pressed="${!!x.done}">
+          <span class="tcheck ${x.done ? 'on' : ''}">${CHECK_SVG}</span><span class="tl"><b>${h(x.title)}</b>${x.rep ? `<small class="tag">🔁 ${REP_LBL[x.rep]}</small>` : ''}${x.due && x.due < day ? `<small class="tag late">En retard</small>` : ''}</span></button>${delBtn(x)}</div>`,
         )
         .join('')}</div>` : ''}
       <form class="jadd" data-form="jtask" autocomplete="off"><input name="t" type="text" placeholder="Ajouter une tâche" enterkeyhint="done" aria-label="Nouvelle tâche"><select name="r" aria-label="Répétition"><option value="">1 fois</option><option value="jour">Chaque jour</option><option value="semaine">Chaque sem.</option></select><button type="submit" aria-label="Ajouter">${icon('plus', 18)}</button></form>
@@ -1535,6 +1547,7 @@ function viewObjectifs() {
       return `<div class="trow ${x.done ? 'done' : ''}">
         <button type="button" class="tcheck ${x.done ? 'on' : ''}" data-act="task-tog" data-v="${x.id}" aria-label="${x.done ? 'Rouvrir' : 'Terminer'}">${CHECK_SVG}</button>
         <div class="tl" data-act="task-edit" data-v="${x.id}"><b>${h(x.title)}</b>${due || g || pr || x.rep ? `<small>${x.rep ? `<span class="tag">🔁 ${REP_LBL[x.rep]}</span> ` : ''}${due}${g ? ` <span class="tag">🎯 ${h(g.title)}</span>` : ''}${pr ? ` <span class="tag">📁 ${h(pr.name)}</span>` : ''}</small>` : ''}</div>
+        ${delBtn(x)}
       </div>`;
     };
     const empty = {
@@ -2161,6 +2174,19 @@ async function onAct(e) {
       t.doneOn = t.done ? today() : null;
       break;
     }
+    case 'task-del': {
+      const i = S.tasks.findIndex((x) => x.id === v);
+      if (i < 0) return;
+      const [t] = S.tasks.splice(i, 1);
+      save();
+      render();
+      toast('Tâche retirée', () => {
+        S.tasks.splice(Math.min(i, S.tasks.length), 0, t);
+        save();
+        render();
+      });
+      return;
+    }
     case 'show-done':
       showDone = !showDone;
       return render();
@@ -2462,7 +2488,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.3';
+const APP_VERSION = '4.4';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
