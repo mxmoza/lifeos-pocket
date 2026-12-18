@@ -1762,9 +1762,12 @@ function bankGuessAcc(a) {
 }
 async function bankFiles(files) {
   hiddenAt = 0;
+  toast('Lecture du fichier…');
   const byKey = new Map();
+  const seenFiles = [];
   let format = '';
   for (const f of files) {
+    seenFiles.push(`${f.name || 'sans nom'} (${Math.max(1, Math.round(f.size / 1024))} Ko)`);
     try {
       const r = BankImport.parse(await f.arrayBuffer(), f.name);
       format ||= r.format;
@@ -1783,7 +1786,7 @@ async function bankFiles(files) {
   }
   const accts = [...byKey.values()];
   if (!accts.length)
-    return info('Fichier non reconnu', `<div class="note">Choisis le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (pas un relevé PDF).</div>${BANK_HOW}`);
+    return info('Fichier non reconnu', `<div class="note">Fichier choisi : <b>${h(seenFiles.join(', '))}</b><br>Il faut le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (pas un relevé PDF ni une capture d'écran).</div>${BANK_HOW}`);
   const map = (S.settings.bankMap ||= {});
   const need = accts.filter((a) => !(map[a.key] && byId(S.accounts, map[a.key])));
   if (!need.length) {
