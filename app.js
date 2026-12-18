@@ -326,14 +326,39 @@ function render() {
   const views = { accueil: viewAccueil, jour: viewJour, argent: viewArgent, sante: viewSante, objectifs: viewObjectifs, reglages: viewReglages };
   const y = window.scrollY;
   const html = views[tab]();
-  $('#view').innerHTML = tab === 'accueil' ? html : `<div class="cols">${html}</div>`;
+  // Garde les valeurs affichées avant le rendu pour les animer vers les nouvelles.
+  const prev = {};
+  document.querySelectorAll('#view [data-ak]').forEach((el) => (prev[el.dataset.ak] = el.style.getPropertyValue(el.dataset.ap)));
+  $('#view').innerHTML = ['accueil', 'objectifs'].includes(tab) ? html : `<div class="cols">${html}</div>`;
+  document.querySelectorAll('#view [data-ak]').forEach((el) => {
+    const prop = el.dataset.ap;
+    const to = el.style.getPropertyValue(prop);
+    const from = prev[el.dataset.ak];
+    if (from == null || from === to) return;
+    el.style.transition = 'none';
+    el.style.setProperty(prop, from);
+    void el.getBoundingClientRect();
+    el.style.transition = '';
+    el.style.setProperty(prop, to);
+  });
+  if (bumpKey) {
+    const el = [...document.querySelectorAll('#view [data-act]')].find((x) => actKey(x) === bumpKey);
+    el?.classList.add('bump');
+    bumpKey = null;
+  }
   drawHeader();
   window.scrollTo(0, y);
 }
+let bumpKey = null;
+const actKey = (el) => `${el.dataset.act}|${el.dataset.f || ''}|${el.dataset.v || ''}`;
 function go(t) {
   tab = t;
   render();
   window.scrollTo(0, 0);
+  const v = $('#view');
+  v.classList.remove('enter');
+  void v.offsetWidth;
+  v.classList.add('enter');
 }
 $('#nav').addEventListener('click', (e) => {
   const t = e.target.closest('button')?.dataset.tab;
@@ -660,7 +685,33 @@ function viewAccueil() {
   const name = (S.settings.name || '').trim();
   const hr = new Date().getHours();
   setTitle("Vue d'ensemble", `${hr < 12 ? 'Bonjour' : hr < 18 ? 'Bon après-midi' : 'Bonsoir'}${name ? ' ' + name : ''} · ${longDate(today())}`);
-  return `<div class="dash">${cardFlow()}${cardCal()}${cardSum()}${cardDonut()}${cardPay()}</div>`;
+  return `${installCard()}<div class="dash">${cardFlow()}${cardCal()}${cardSum()}${cardDonut()}${cardPay()}</div>`;
+}
+
+// ----- Installation sur l'écran d'accueil -----
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvt = e;
+  if (S && tab === 'accueil') render();
+});
+function installCard() {
+  if (isStandalone() || S.settings.installHidden) return '';
+  let how;
+  if (isIOS)
+    how = `<ol class="steps"><li>Dans <b>Safari</b>, touche <b>Partager</b> (le carré avec la flèche vers le haut).</li><li>Choisis <b>« Sur l'écran d'accueil »</b> puis <b>Ajouter</b>.</li><li>Ouvre LIFE OS depuis la nouvelle icône, puis touche <b>Restaurer</b> avec ta sauvegarde.</li></ol>
+      <div class="note">L'app installée a son propre coffre, séparé de Safari : touche d'abord <b>Sauvegarder</b> ici pour emporter tes données.</div>`;
+  else if (installEvt) how = `<div class="muted" style="font-size:14px">Un clic et LIFE OS s'ouvre comme une vraie app, avec ses données.</div>`;
+  else
+    how = `<div class="muted" style="font-size:14px">Chrome ou Edge : clique l'icône d'installation à droite de la barre d'adresse. Safari sur Mac : menu <b>Fichier → Ajouter au Dock</b>.</div>`;
+  return `<section class="card install">
+    <div class="ch"><h2>Installe LIFE OS comme une app</h2><button type="button" class="sq" data-act="install-hide" aria-label="Masquer">✕</button></div>
+    <div class="muted" style="font-size:14px;margin-bottom:6px">Une icône sur ton écran, plus besoin de chercher le lien. Elle se met à jour toute seule à chaque ouverture.</div>
+    ${how}
+    <div class="btns">${installEvt ? '<button type="button" class="btn" data-act="install">Installer l\'app</button>' : '<button type="button" class="btn" data-act="export">Sauvegarder mes données</button>'}<button type="button" class="btn light" data-act="install-hide">Plus tard</button></div>
+  </section>`;
 }
 
 function report() {
@@ -826,6 +877,7 @@ function viewJour() {
   const week = Array.from({ length: 7 }, (_, i) => addDays(day, i - 6));
   const water = e.water || 0;
   const goal = S.settings.waterGoal || 2000;
+  const sports = e.sports || [];
   return `
   <div class="datebar">
     <button type="button" data-act="day" data-v="-1">‹</button>
@@ -850,14 +902,19 @@ function viewJour() {
   </div>
 
   <div class="card">
+    <h2>Sport <small>${sports.length ? sports.map((k) => SPORTS.find((x) => x[0] === k)?.[1] || k).join(' + ') : e.trained ? 'fait' : 'pas encore'}</small></h2>
+    <div class="q">Quel exercice as-tu fait ${isToday ? "aujourd'hui" : 'ce jour-là'} ?</div>
+    <div class="sports">${SPORTS.map(
+      ([k, l, ic]) => `<button type="button" data-act="sport" data-v="${k}" class="${sports.includes(k) ? 'on' : ''}"><i>${ic}</i>${l}</button>`,
+    ).join('')}</div>
+    ${sports.length || e.trained ? `<div class="field" style="margin-top:10px"><label>Durée (min)</label>${numIn('cardio', e.cardio, '1')}</div>` : '<div class="hint2">Touche un ou plusieurs sports. Rien aujourd\'hui ? Laisse vide.</div>'}
+  </div>
+
+  ${waterCard(water, goal)}
+
+  <div class="card">
     <h2>Corps</h2>
-    <div class="field"><label>Entraînement fait</label>${sw('trained', e.trained)}</div>
-    <div class="field"><label>Cardio (min)</label>${numIn('cardio', e.cardio, '1')}</div>
-    <div class="field"><label>💧 Eau <span class="muted">${water} / ${goal} ml</span></label>
-      <button type="button" class="add" data-act="water" data-v="-250">−</button>
-      <button type="button" class="add" data-act="water" data-v="250">+250</button></div>
-    <div class="bar"><i style="width:${Math.min(100, (water / goal) * 100)}%"></i></div>
-    <div class="field" style="margin-top:6px"><label>Alimentation</label>${seg('food', e.food)}</div>
+    <div class="field"><label>Alimentation</label>${seg('food', e.food)}</div>
     ${e.food && e.food <= 2 ? `<div class="field wide"><label>Ce qui a coincé</label>${txtIn('foodNote', e.foodNote)}</div>` : ''}
     <div class="field"><label>Écrans coupés 30 min avant</label>${sw('screens', e.screens)}</div>
   </div>
@@ -890,6 +947,43 @@ function viewJour() {
       <div class="stat"><b>${prayerStreak()}</b><span>jours 5/5 d'affilée</span></div>
       <div class="stat"><b>${avg(week.map((d) => S.journal[d]?.sleep))}</b><span>sommeil moyen (h)</span></div>
       <div class="stat"><b>${week.filter((d) => S.journal[d]?.trained).length}</b><span>entraînements</span></div>
+    </div>
+  </div>`;
+}
+const SPORTS = [
+  ['gym', 'Gym', '🏋️'],
+  ['course', 'Course', '🏃'],
+  ['foot', 'Foot', '⚽'],
+  ['velo', 'Vélo', '🚴'],
+  ['natation', 'Natation', '🏊'],
+  ['marche', 'Marche', '🚶'],
+  ['autre', 'Autre', '✨'],
+];
+const KIND_TO_SPORT = { Gym: 'gym', Course: 'course', Foot: 'foot', Vélo: 'velo', Natation: 'natation', Marche: 'marche', Musculation: 'gym' };
+function markSport(date, kind) {
+  const e = J(date);
+  const k = KIND_TO_SPORT[kind] || 'autre';
+  e.sports = [...new Set([...(e.sports || []), k])];
+  e.trained = true;
+}
+function waterCard(water, goal) {
+  const pct = Math.min(100, (water / goal) * 100);
+  const glasses = Math.max(1, Math.round(goal / 250));
+  const done = Math.min(glasses, Math.floor(water / 250));
+  const full = water >= goal;
+  return `<div class="card water ${full ? 'full' : ''}">
+    <h2>Eau <small>${full ? 'Objectif atteint 🎉' : `encore ${fmtN(goal - water)} ml`}</small></h2>
+    <div class="wrow">
+      <div class="glass" aria-hidden="true"><div class="fill" data-ak="water" data-ap="height" style="height:${pct}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div><span>${Math.round(pct)} %</span></div>
+      <div class="wside">
+        <div class="wbig"><b>${fmtN(water / 1000)} L</b><small>sur ${fmtN(goal / 1000)} L</small></div>
+        <div class="glasses" title="1 verre = 250 ml">${Array.from({ length: glasses }, (_, i) => `<i class="${i < done ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="wbtns">
+          <button type="button" class="wb" data-act="water" data-v="250"><b>+ Verre</b><small>250 ml</small></button>
+          <button type="button" class="wb" data-act="water" data-v="500"><b>+ Bouteille</b><small>500 ml</small></button>
+          <button type="button" class="wb minus" data-act="water" data-v="-250" aria-label="Retirer 250 ml">−</button>
+        </div>
+      </div>
     </div>
   </div>`;
 }
@@ -979,17 +1073,6 @@ function viewArgent() {
   </div>
 
   <div class="card">
-    <h2>Dettes <button type="button" class="add" data-act="debt-new">＋</button></h2>
-    ${S.debts.length ? S.debts.map((d) => {
-      const left = d.account ? Math.max(0, -balance(d.account)) : Number(d.left) || 0;
-      const pct = d.start ? Math.max(0, Math.min(100, ((d.start - left) / d.start) * 100)) : 0;
-      return `<div class="row" data-act="debt-edit" data-v="${d.id}" style="display:block">
-        <div style="display:flex;justify-content:space-between"><span>${h(d.name)}</span><span class="muted">reste ${fmt$(left)}</span></div>
-        <div class="bar"><i style="width:${pct}%"></i></div></div>`;
-    }).join('') : '<div class="empty">Aucune dette suivie.</div>'}
-  </div>
-
-  <div class="card">
     <h2>Dernières transactions</h2>
     ${recent.length ? recent.map((t) => {
       const cat = S.categories.find((c) => c.id === t.category);
@@ -1040,7 +1123,25 @@ function viewSante() {
   const weekAgo = addDays(today(), -6);
   const thisWeek = wk.filter((x) => x.date >= weekAgo);
   const meal = S.meals[today()] || {};
+  const imported = S.workouts.filter((x) => x.ext).length;
   return `
+  <div class="card watchc">
+    <h2>Ta montre <small>COROS · Garmin</small></h2>
+    <div class="muted" style="font-size:14px">Importe tes activités : sport, durée, distance, cardio, calories. Le fichier est lu dans ton appareil, rien n'est envoyé.</div>
+    <button type="button" class="btn" style="margin-top:12px" data-act="watch-import">Importer des fichiers de ma montre</button>
+    <div class="hint2">Formats acceptés : .fit, .gpx, .tcx, .csv ou .zip. Tu peux en choisir plusieurs d'un coup. Les doublons sont ignorés.${imported ? ` · ${imported} activité${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}` : ''}</div>
+    <details class="how"><summary>COROS : comment récupérer tes fichiers</summary><ol class="steps">
+      <li>Dans l'app <b>COROS</b>, ouvre une activité.</li>
+      <li>Touche le bouton de <b>partage / export</b> en haut à droite et choisis le format <b>.fit</b>.</li>
+      <li>Enregistre-le dans <b>Fichiers</b>, puis importe-le ici.</li>
+      <li>Pour tout ton historique : sur ordi, <b>training.coros.com</b> → liste d'activités → exporter.</li></ol></details>
+    <details class="how"><summary>Garmin : comment récupérer tes fichiers</summary><ol class="steps">
+      <li>Sur <b>connect.garmin.com</b>, ouvre une activité → roue dentée → <b>Exporter le fichier d'origine</b> (.zip). Importe le .zip tel quel.</li>
+      <li>Liste <b>Activités</b> → bouton <b>Exporter CSV</b> : toutes tes activités en un seul fichier.</li>
+      <li>Tout ton compte : Compte Garmin → <b>Gestion des données → Exporter tes données</b>. Garmin t'envoie un .zip par courriel ; importe-le ici.</li></ol></details>
+    <div class="hint2">Les noms des menus peuvent changer selon la version de l'app de ta montre.</div>
+  </div>
+
   <div class="card">
     <h2>Poids <button type="button" class="add" data-act="w-new">＋ Pesée</button></h2>
     <div class="stats">
@@ -1058,9 +1159,10 @@ function viewSante() {
       <div class="stat"><b>${thisWeek.length}</b><span>cette semaine</span></div>
       <div class="stat"><b>${thisWeek.reduce((s, x) => s + (Number(x.minutes) || 0), 0)}</b><span>minutes</span></div>
     </div>
-    ${wk.slice(0, 12).map((x) => {
+    ${wk.slice(0, 20).map((x) => {
       const vol = (x.sets || []).reduce((s, st) => s + (Number(st.reps) || 0) * (Number(st.kg) || 0), 0);
-      return `<div class="row" data-act="wo-edit" data-v="${x.id}"><div class="l"><div>${h(x.kind)}</div><div>${shortDate(x.date)}${x.minutes ? ' · ' + x.minutes + ' min' : ''}${vol ? ' · ' + Math.round(vol) + ' kg soulevés' : ''}</div></div><div class="r">›</div></div>`;
+      const ic = SPORTS.find((s) => s[0] === (KIND_TO_SPORT[x.kind] || 'autre'))?.[2] || '✨';
+      return `<div class="row" data-act="wo-edit" data-v="${x.id}"><span class="wic">${ic}</span><div class="l"><div>${h(x.kind)}${x.ext ? ' <span class="tag">montre</span>' : ''}</div><div>${shortDate(x.date)}${x.minutes ? ' · ' + x.minutes + ' min' : ''}${x.km ? ' · ' + fmtN(x.km) + ' km' : ''}${x.hr ? ' · ' + x.hr + ' bpm' : ''}${x.kcal ? ' · ' + x.kcal + ' kcal' : ''}${vol ? ' · ' + Math.round(vol) + ' kg soulevés' : ''}</div></div><div class="r muted">›</div></div>`;
     }).join('') || '<div class="empty">Aucune séance.</div>'}
   </div>
 
@@ -1076,51 +1178,104 @@ function viewSante() {
 }
 
 // ----- Objectifs -----
+let objTab = 'taches';
+let taskFilter = 'auj';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 function viewObjectifs() {
-  setTitle('Objectifs');
   const t = today();
   const open = S.tasks.filter((x) => !x.done);
+  const late = open.filter((x) => x.due && x.due < t);
+  const tod = open.filter((x) => x.due === t);
+  const up = open.filter((x) => x.due && x.due > t);
+  const nod = open.filter((x) => !x.due);
   const done = S.tasks.filter((x) => x.done);
-  const groups = [
-    ['En retard', open.filter((x) => x.due && x.due < t)],
-    ["Aujourd'hui", open.filter((x) => x.due === t)],
-    ['7 prochains jours', open.filter((x) => x.due && x.due > t && x.due <= addDays(t, 7))],
-    ['Plus tard', open.filter((x) => x.due && x.due > addDays(t, 7))],
-    ['Sans date', open.filter((x) => !x.due)],
-  ].filter(([, l]) => l.length);
-  const taskRow = (x) => {
-    const g = S.goals.find((y) => y.id === x.goal);
-    return `<div class="row ${x.done ? 'done' : ''}"><button type="button" class="check ${x.done ? 'on' : ''}" data-act="task-tog" data-v="${x.id}">${x.done ? '✓' : ''}</button>
-      <div class="l" data-act="task-edit" data-v="${x.id}"><div>${h(x.title)}</div><div>${x.due ? `<span class="tag ${x.due < t ? 'late' : ''}">${shortDate(x.due)}</span> ` : ''}${g ? '🎯 ' + h(g.title) : ''}</div></div></div>`;
-  };
-  return `
-  <div class="card">
-    <h2>Tâches <button type="button" class="add" data-act="task-new">＋</button></h2>
-    ${groups.map(([n, l]) => `<div class="muted" style="font-size:13px;font-weight:700;margin-top:8px">${n.toUpperCase()}</div>${l.sort((a, b) => (a.due || '').localeCompare(b.due || '')).map(taskRow).join('')}`).join('') || '<div class="empty">Rien à faire. Profite 🙂</div>'}
-    ${done.length ? `<div class="btns"><button type="button" class="btn light" data-act="show-done">${tab === 'objectifs' && showDone ? 'Masquer' : 'Voir'} les faites (${done.length})</button><button type="button" class="btn light" data-act="clear-done">Effacer les faites</button></div>` : ''}
-    ${showDone ? done.map(taskRow).join('') : ''}
-  </div>
-
-  <div class="card">
-    <h2>Objectifs <button type="button" class="add" data-act="goal-new">＋</button></h2>
-    ${S.goals.length ? S.goals.map((g) => {
-      const cur = goalCurrent(g);
-      const span = (g.target ?? 0) - (g.start ?? 0);
-      const pct = span ? Math.max(0, Math.min(100, ((cur - (g.start ?? 0)) / span) * 100)) : 0;
-      return `<div class="row" style="display:block"><div data-act="goal-edit" data-v="${g.id}" style="display:flex;justify-content:space-between"><span>${h(g.title)}</span><span class="muted">${Math.round(pct)} %</span></div>
-        <div class="bar"><i style="width:${pct}%"></i></div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><small class="muted">${fmtN(cur)} ${h(g.unit || '')} · objectif ${fmtN(g.target)}${g.deadline ? ' · ' + shortDate(g.deadline) : ''}</small>
-        <button type="button" class="add" data-act="goal-prog" data-v="${g.id}">＋ Avancement</button></div></div>`;
-    }).join('') : '<div class="empty">Ex. : lire 12 livres, perdre 5 kg, épargner 3 000 $.</div>'}
-  </div>
-
-  <div class="card">
-    <h2>Projets <button type="button" class="add" data-act="proj-new">＋</button></h2>
-    ${(S.projects ||= []).length ? S.projects.map((p) => {
-      const ts = S.tasks.filter((x) => x.project === p.id);
-      return `<div class="row" data-act="proj-edit" data-v="${p.id}"><div class="l"><div>${h(p.name)}</div><div>${h(p.status || '')}</div></div><div class="r muted">${ts.filter((x) => x.done).length}/${ts.length}</div></div>`;
-    }).join('') : '<div class="empty">Aucun projet.</div>'}
-  </div>`;
+  S.projects ||= [];
+  setTitle('Objectifs', `${late.length + tod.length} tâche${late.length + tod.length > 1 ? 's' : ''} pour aujourd'hui · ${S.goals.length} objectif${S.goals.length > 1 ? 's' : ''}`);
+  const tabs = `<div class="otabs" role="tablist">${[
+    ['taches', 'Tâches', open.length],
+    ['objectifs', 'Objectifs', S.goals.length],
+    ['projets', 'Projets', S.projects.length],
+  ]
+    .map(([k, l, n]) => `<button type="button" role="tab" data-act="otab" data-v="${k}" class="${objTab === k ? 'on' : ''}">${l}<em>${n}</em></button>`)
+    .join('')}</div>`;
+  let body = '';
+  if (objTab === 'taches') {
+    const lists = { auj: [...late, ...tod], avenir: up, sans: nod, faites: done };
+    const list = [...lists[taskFilter]].sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    const row = (x) => {
+      const g = S.goals.find((y) => y.id === x.goal);
+      const pr = S.projects.find((y) => y.id === x.project);
+      const due = x.due ? (x.due < t ? `<span class="tag late">En retard · ${shortDate(x.due)}</span>` : x.due === t ? '<span class="tag today">Aujourd\'hui</span>' : `<span class="tag">${shortDate(x.due)}</span>`) : '';
+      return `<div class="trow ${x.done ? 'done' : ''}">
+        <button type="button" class="tcheck ${x.done ? 'on' : ''}" data-act="task-tog" data-v="${x.id}" aria-label="${x.done ? 'Rouvrir' : 'Terminer'}">${CHECK_SVG}</button>
+        <div class="tl" data-act="task-edit" data-v="${x.id}"><b>${h(x.title)}</b>${due || g || pr ? `<small>${due}${g ? ` <span class="tag">🎯 ${h(g.title)}</span>` : ''}${pr ? ` <span class="tag">📁 ${h(pr.name)}</span>` : ''}</small>` : ''}</div>
+      </div>`;
+    };
+    const empty = {
+      auj: ['🎉', "Rien pour aujourd'hui.", 'Ajoute une tâche juste au-dessus.'],
+      avenir: ['🗓️', 'Rien de prévu.', 'Choisis « Demain » ou « Dans 1 sem. » en ajoutant une tâche.'],
+      sans: ['📝', 'Aucune tâche sans date.', ''],
+      faites: ['✅', 'Aucune tâche terminée.', ''],
+    }[taskFilter];
+    body = `
+    <form class="quick" data-form="task">
+      <input name="t" placeholder="Ajouter une tâche…" autocomplete="off" enterkeyhint="done" maxlength="140">
+      <select name="d" aria-label="Échéance"><option value="0">Aujourd'hui</option><option value="1">Demain</option><option value="7">Dans 1 sem.</option><option value="">Sans date</option></select>
+      <button type="submit" aria-label="Ajouter">${icon('plus', 20)}</button>
+    </form>
+    <div class="filters">${[
+      ['auj', "Aujourd'hui", lists.auj.length],
+      ['avenir', 'À venir', up.length],
+      ['sans', 'Sans date', nod.length],
+      ['faites', 'Faites', done.length],
+    ]
+      .map(([k, l, n]) => `<button type="button" data-act="tfilter" data-v="${k}" class="${taskFilter === k ? 'on' : ''}">${l} <em>${n}</em></button>`)
+      .join('')}</div>
+    <div class="card tlist">${list.length ? list.map(row).join('') : `<div class="estate"><i>${empty[0]}</i><b>${empty[1]}</b><small>${empty[2]}</small></div>`}</div>
+    ${taskFilter === 'faites' && done.length ? '<button type="button" class="btn light" data-act="clear-done">Effacer les tâches faites</button>' : ''}`;
+  } else if (objTab === 'objectifs') {
+    const R = 27;
+    const C = 2 * Math.PI * R;
+    body = `<button type="button" class="btn addbig" data-act="goal-new">${icon('plus', 18)} Nouvel objectif</button>
+    <div class="ggrid">${
+      S.goals.length
+        ? S.goals
+            .map((g) => {
+              const cur = goalCurrent(g);
+              const span = (g.target ?? 0) - (g.start ?? 0);
+              const pct = span ? Math.max(0, Math.min(100, ((cur - (g.start ?? 0)) / span) * 100)) : 0;
+              const daysLeft = g.deadline ? Math.round((new Date(g.deadline + 'T12:00') - new Date(t + 'T12:00')) / 864e5) : null;
+              return `<div class="card gcard ${pct >= 100 ? 'won' : ''}">
+          <div class="gtop" data-act="goal-edit" data-v="${g.id}">
+            <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="${R}" class="rbg"/><circle cx="32" cy="32" r="${R}" class="rfg" stroke-dasharray="${C}" data-ak="ring-${g.id}" data-ap="stroke-dashoffset" style="stroke-dashoffset:${C * (1 - pct / 100)}"/></svg><span>${Math.round(pct)}%</span></div>
+            <div class="gt"><b>${h(g.title)}</b><small>${fmtN(cur)} / ${fmtN(g.target)} ${h(g.unit || '')}</small>${daysLeft != null ? `<small class="${daysLeft < 0 ? 'neg' : ''}">${daysLeft < 0 ? 'échéance dépassée' : daysLeft === 0 ? "échéance aujourd'hui" : `encore ${daysLeft} j`}</small>` : ''}</div>
+          </div>
+          <div class="gbtns">
+            <button type="button" data-act="goal-step" data-v="${g.id}" data-f="-1" aria-label="Moins 1">−1</button>
+            <button type="button" data-act="goal-step" data-v="${g.id}" data-f="1" class="pri" aria-label="Plus 1">+1</button>
+            <button type="button" data-act="goal-prog" data-v="${g.id}">Saisir</button>
+          </div>
+        </div>`;
+            })
+            .join('')
+        : `<div class="card"><div class="estate"><i>🎯</i><b>Aucun objectif.</b><small>Ex. : lire 12 livres, perdre 5 kg, épargner 3 000 $.</small></div></div>`
+    }</div>`;
+  } else {
+    body = `<button type="button" class="btn addbig" data-act="proj-new">${icon('plus', 18)} Nouveau projet</button>
+    <div class="card tlist">${
+      S.projects.length
+        ? S.projects
+            .map((p) => {
+              const ts = S.tasks.filter((x) => x.project === p.id);
+              const d = ts.filter((x) => x.done).length;
+              const st = { Idée: 'p', 'En cours': 'b', 'En pause': 'o', Terminé: 'g' }[p.status] || 'n';
+              return `<div class="trow" data-act="proj-edit" data-v="${p.id}"><span class="pav">📁</span><div class="tl"><b>${h(p.name)}</b><small><span class="pill ${st}">${h(p.status || '')}</span> ${ts.length ? `${d}/${ts.length} tâches` : 'aucune tâche'}</small>${ts.length ? `<div class="bar"><i data-ak="pj-${p.id}" data-ap="width" style="width:${(d / ts.length) * 100}%"></i></div>` : ''}</div><span class="muted">›</span></div>`;
+            })
+            .join('')
+        : '<div class="estate"><i>📁</i><b>Aucun projet.</b><small>Regroupe des tâches sous un projet (déménagement, lancement…).</small></div>'
+    }</div>`;
+  }
+  return `<div class="obj">${tabs}${body}</div>`;
 }
 let showDone = false;
 const fmtN = (n) => (n == null ? '–' : Number(n).toLocaleString('fr-CA', { maximumFractionDigits: 2 }));
@@ -1148,6 +1303,7 @@ function viewReglages() {
     <div class="muted" style="font-size:14px">Crée un fichier chiffré (ton code est nécessaire pour le rouvrir). Range-le dans Fichiers ou iCloud. Fais-le chaque semaine.</div>
     <div class="btns"><button type="button" class="btn" data-act="export">Sauvegarder</button><button type="button" class="btn light" data-act="import">Restaurer</button></div>
     <div class="muted" style="font-size:13px;margin-top:8px">Dernière sauvegarde : ${S.settings.lastBackup ? longDate(S.settings.lastBackup) : 'jamais'}</div>
+    <div class="muted" style="font-size:13px;margin-top:4px">LIFE OS ${APP_VERSION} · ${isStandalone() ? 'app installée' : 'ouverte dans le navigateur'} · mises à jour automatiques</div>
   </div>
   <div class="card">
     <h2>Utiliser sur un autre appareil</h2>
@@ -1359,13 +1515,15 @@ const forms = {
   },
   wo(x) {
     const isNew = !x;
-    x ||= { date: today(), kind: 'Musculation', sets: [] };
+    x ||= { date: today(), kind: 'Gym', sets: [] };
+    const kinds = ['Gym', 'Course', 'Foot', 'Vélo', 'Natation', 'Marche', 'Autre'];
+    if (x.kind && !kinds.includes(x.kind)) kinds.push(x.kind);
     const setsTxt = (x.sets || []).map((s) => `${s.ex} ${s.reps}x${s.kg}`).join('\n');
     sheet({
       title: isNew ? 'Nouvelle séance' : 'Séance',
       fields: [
         { name: 'date', label: 'Date', type: 'date', value: x.date, required: true },
-        { name: 'kind', label: 'Type', type: 'select', value: x.kind, options: ['Musculation', 'Cardio', 'Course', 'Marche', 'Sport', 'Mobilité'].map((k) => [k, k]) },
+        { name: 'kind', label: 'Type', type: 'select', value: x.kind, options: kinds.map((k) => [k, k]) },
         { name: 'minutes', label: 'Durée (min)', type: 'number', value: x.minutes, step: '1' },
         { name: 'sets', label: 'Séries, une par ligne : exercice reps x kg (ex. Squat 8x60)', type: 'textarea', value: setsTxt },
         { name: 'note', label: 'Note', value: x.note },
@@ -1381,7 +1539,7 @@ const forms = {
           });
         if (isNew) S.workouts.push({ id: uid(), ...v });
         else Object.assign(x, v);
-        if (v.date && !J(v.date).trained) J(v.date).trained = true;
+        if (v.date) markSport(v.date, v.kind);
       },
       onDelete: isNew ? null : () => remove(S.workouts, x.id),
     });
@@ -1482,7 +1640,34 @@ $('#view').addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const { act, f, v } = el.dataset;
+  bumpKey = actKey(el);
   switch (act) {
+    case 'otab':
+      objTab = v;
+      return go('objectifs');
+    case 'tfilter':
+      taskFilter = v;
+      return render();
+    case 'goal-step': {
+      const g = byId(S.goals, v);
+      (g.progress ||= []).push({ id: uid(), date: today(), value: Math.round((goalCurrent(g) + Number(f)) * 100) / 100 });
+      save();
+      return render();
+    }
+    case 'watch-import':
+      return $('#watchFile').click();
+    case 'install':
+      if (!installEvt) return;
+      installEvt.prompt();
+      installEvt.userChoice.finally(() => {
+        installEvt = null;
+        render();
+      });
+      return;
+    case 'install-hide':
+      S.settings.installHidden = true;
+      save();
+      return render();
     case 'go':
       return go(v);
     case 'flow-mode':
@@ -1523,7 +1708,15 @@ $('#view').addEventListener('click', async (e) => {
       break;
     case 'water':
       e0.water = Math.max(0, (e0.water || 0) + Number(v));
+      if (Number(v) > 0 && e0.water >= (S.settings.waterGoal || 2000) && e0.water - Number(v) < (S.settings.waterGoal || 2000)) toast('Objectif d\'eau atteint 🎉');
       break;
+    case 'sport': {
+      const s = new Set(e0.sports || []);
+      s.has(v) ? s.delete(v) : s.add(v);
+      e0.sports = [...s];
+      e0.trained = e0.sports.length > 0;
+      break;
+    }
     case 'habit': {
       const s = new Set(e0.habits || []);
       s.has(v) ? s.delete(v) : s.add(v);
@@ -1617,6 +1810,18 @@ $('#view').addEventListener('change', (e) => {
   }
 });
 $('#view').addEventListener('submit', (e) => {
+  if (e.target.dataset.form === 'task') {
+    e.preventDefault();
+    const title = e.target.t.value.trim();
+    if (!title) return e.target.t.focus();
+    const d = e.target.d.value;
+    S.tasks.push({ id: uid(), title, due: d === '' ? '' : addDays(today(), Number(d)), done: false, goal: '', project: '' });
+    taskFilter = d === '' ? 'sans' : d === '0' ? 'auj' : 'avenir';
+    save();
+    render();
+    $('#view .quick input')?.focus();
+    return toast('Tâche ajoutée ✓');
+  }
   if (e.target.dataset.form !== 'ask') return;
   e.preventDefault();
   const q = e.target.q.value.trim();
@@ -1733,5 +1938,76 @@ async function wipe() {
 $('#restoreBtn').addEventListener('click', () => $('#importFile').click());
 
 // ---------- Démarrage ----------
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Import des montres
+$('#watchFile').addEventListener('change', async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length || !S) return;
+  hiddenAt = 0;
+  toast('Lecture des fichiers…');
+  let res;
+  try {
+    res = await WatchImport.read(files);
+  } catch {
+    return toast('Impossible de lire ces fichiers');
+  }
+  const seen = new Set(S.workouts.map((x) => x.ext).filter(Boolean));
+  let added = 0;
+  let dup = 0;
+  for (const a of res.acts.sort((x, y) => x.start - y.start)) {
+    const ext = `${Math.round(a.start.getTime() / 60000)}|${a.kind}`;
+    if (seen.has(ext)) {
+      dup++;
+      continue;
+    }
+    seen.add(ext);
+    const date = isoDay(a.start);
+    S.workouts.push({ id: uid(), ext, date, kind: a.kind, minutes: a.minutes, km: a.km, hr: a.hr, maxHr: a.maxHr, kcal: a.kcal, sets: [], note: '' });
+    markSport(date, a.kind);
+    added++;
+  }
+  S.settings.lastWatchImport = today();
+  save();
+  render();
+  info(
+    'Import de la montre',
+    `<div class="rep"><div><small>Activités ajoutées</small><b class="pos">${added}</b></div><div><small>Déjà présentes</small><b>${dup}</b></div></div>
+    ${res.bad.length ? `<div class="note">Fichiers non reconnus (${res.bad.length}) : ${h(res.bad.slice(0, 5).join(', '))}${res.bad.length > 5 ? '…' : ''}</div>` : ''}
+    ${res.empty && !added && !dup ? '<div class="note">Certains fichiers ne contenaient aucune activité (ex. données de sommeil ou de pas).</div>' : ''}`,
+  );
+});
+
+// Pas de zoom par pincement ni par double tap (iOS)
+['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+
+// Animation derrière chaque bouton touché
+const FX_SEL = 'button, [data-act], .linkbtn';
+document.addEventListener('pointerdown', (e) => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = e.target.closest(FX_SEL);
+  if (!el || el.disabled) return;
+  const r = el.getBoundingClientRect();
+  const size = Math.max(r.width, r.height) * 1.6;
+  const fx = document.createElement('span');
+  fx.className = 'fx';
+  fx.style.cssText = `left:${e.clientX - size / 2}px;top:${e.clientY - size / 2}px;width:${size}px;height:${size}px`;
+  document.body.appendChild(fx);
+  fx.addEventListener('animationend', () => fx.remove());
+  if (navigator.vibrate) navigator.vibrate(6);
+});
+
+// Mises à jour automatiques
+const APP_VERSION = '3.0';
+if ('serviceWorker' in navigator) {
+  let hadCtrl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtrl) return (hadCtrl = true);
+    if (!S && !lockState.entry) location.reload();
+    else toast('Nouvelle version installée ✓');
+  });
+  navigator.serviceWorker
+    .register('sw.js')
+    .then((reg) => document.addEventListener('visibilitychange', () => !document.hidden && reg.update().catch(() => {})))
+    .catch(() => {});
+}
 showLock();
