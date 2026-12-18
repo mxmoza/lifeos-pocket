@@ -314,19 +314,19 @@ const THEMES = [
   ['sable', 'Sable', '#D2603A', '#F3EEE6'],
 ];
 function applyTheme(t) {
-  const th = THEMES.find((x) => x[0] === t) || THEMES[0];
+  const th = THEMES.find((x) => x[0] === t) || THEMES[1];
   document.documentElement.dataset.theme = th[0];
   try {
-    localStorage.setItem('lifeos-theme', th[0]);
+    localStorage.setItem('lifeos-theme2', th[0]);
   } catch {
     // stockage indisponible : thème par défaut au prochain lancement
   }
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', th[3]);
 }
 try {
-  applyTheme(localStorage.getItem('lifeos-theme'));
+  applyTheme(localStorage.getItem('lifeos-theme2'));
 } catch {
-  applyTheme('nuit');
+  applyTheme('aurore');
 }
 
 // ---------- Rendu ----------
