@@ -1,6 +1,6 @@
 // Garde l'app disponible sans internet. Ne touche jamais aux données :
 // elles vivent chiffrées dans IndexedDB, pas dans ce cache.
-const VERSION = 'lifeos-pocket-v14';
+const VERSION = 'lifeos-pocket-v15';
 const SHELL = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const SHELL = [
   './watch.js',
   './health.js',
   './bank.js',
+  './sync.js',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icon-192.png',

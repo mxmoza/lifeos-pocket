@@ -163,6 +163,7 @@ async function flush() {
   saveTimer = null;
   if (!S || !KEY) return;
   await kvSet('vault', await seal(S, KEY, SALT));
+  if (S._sync && !syncBusy && !LifeSync.eq(syncPayload(), S._syncBase)) syncSoon();
 }
 
 // ---------- Verrou ----------
@@ -375,6 +376,7 @@ function enter() {
   render();
   countUp();
   if (navigator.storage?.persist) navigator.storage.persist();
+  syncSoon(400);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -385,8 +387,10 @@ document.addEventListener('visibilitychange', () => {
     if (S && moneyOpen) setMoney(false), tab === 'argent' && render();
   } else if (S && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_MS) {
     showLock();
-  }
+  } else if (S) syncSoon(300);
 });
+window.addEventListener('online', () => S && syncSoon(500));
+setInterval(() => S?._sync && !document.hidden && syncNow(), 45000);
 window.addEventListener('pagehide', () => flush());
 
 // ---------- Icônes ----------
@@ -1666,6 +1670,8 @@ function viewReglages() {
     ${S.habits.map((x) => `<div class="row"><div class="l"><div>${h(x.name)}</div></div><button type="button" class="sq" data-act="habit-del" data-v="${x.id}" aria-label="Retirer">${icon('close', 14)}</button></div>`).join('')}
     <button type="button" class="rowbtn" data-act="habit-new">${icon('plus', 16)} Ajouter</button>
   </div>
+  <div class="slabel">Synchronisation</div>
+  ${syncCard()}
   <div class="slabel">Données</div>
   <div class="minibtns"><button type="button" data-act="export">Sauvegarder</button><button type="button" data-act="import">Restaurer</button></div>
   <div class="slabel">Sécurité</div>
@@ -1676,12 +1682,12 @@ function viewReglages() {
 }
 
 // ---------- Formulaires (feuille du bas) ----------
-function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer' }) {
+function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer', intro = '' }) {
   panel = null;
   $('#sheet').classList.remove('panel');
   if ($('#sheet').open) $('#sheet').close();
   const f = $('#sheetForm');
-  f.innerHTML = `<h3>${h(title)}</h3>${fields
+  f.innerHTML = `<h3>${h(title)}</h3>${intro}${fields
     .map((x) => {
       const id = 'f_' + x.name;
       let input;
@@ -1728,6 +1734,225 @@ function info(title, html) {
   $('#sheet').showModal();
 }
 const accOpts = () => S.accounts.map((a) => [a.id, a.name]);
+
+// ----- Synchronisation ordinateur ↔ téléphone -----
+// Réglages propres à chaque appareil (jamais envoyés)
+const LOCAL_SET = ['passkey', 'lastBackup', 'moneyBlur', 'theme'];
+let syncBusy = false;
+let syncTimer = null;
+function syncPayload() {
+  const { _sync, _syncBase, ...d } = S;
+  const st = { ...d.settings };
+  for (const k of LOCAL_SET) delete st[k];
+  return JSON.parse(JSON.stringify({ ...d, settings: st }));
+}
+function syncSoon(ms = 1500) {
+  if (!S?._sync) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow(), ms);
+}
+// Pas de mise à jour de l'écran pendant qu'on tape ou qu'une feuille est ouverte
+const syncBlocked = () => $('#sheet').open || (document.activeElement && $('#view').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+function syncOwner() {
+  const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+  return m ? m[1] : localStorage.getItem('lifeos-owner') || '';
+}
+// Premier jumelage : les deux appareils avaient leurs propres catégories, habitudes, comptes…
+function dedupeJoin(d) {
+  const remap = new Map();
+  const n = (x) => String(x || '').trim().toLowerCase();
+  const uniq = (list, keyf) => {
+    const seen = new Map();
+    return (list || []).filter((x) => {
+      const k = keyf(x);
+      if (!k) return true;
+      if (seen.has(k)) return remap.set(x.id, seen.get(k)), false;
+      seen.set(k, x.id);
+      return true;
+    });
+  };
+  d.categories = uniq(d.categories, (c) => `${n(c.name)}|${c.kind}`);
+  d.habits = uniq(d.habits, (x) => n(x.name));
+  d.accounts = uniq(d.accounts, (a) => `${n(a.name)}|${a.kind}`);
+  const walk = (o) => {
+    if (Array.isArray(o)) return o.map(walk);
+    if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [remap.get(k) || k, walk(v)]));
+    return typeof o === 'string' && remap.has(o) ? remap.get(o) : o;
+  };
+  if (remap.size) d = walk(d);
+  d.tx = uniq(d.tx, (t) => (t.ext ? `${t.account}|${t.ext}` : ''));
+  d.workouts = uniq(d.workouts, (w) => w.ext || '');
+  d.weights = uniq(d.weights, (w) => w.date);
+  d.tasks = uniq(d.tasks, (t) => (t.done ? '' : `${n(t.title)}|${t.due || ''}`));
+  for (const e of Object.values(d.journal || {})) if (Array.isArray(e?.habits)) e.habits = [...new Set(e.habits)];
+  return d;
+}
+function applyMerged(m) {
+  const loc = {};
+  for (const k of LOCAL_SET) if (S.settings[k] !== undefined) loc[k] = S.settings[k];
+  const keep = { _sync: S._sync };
+  S = normalize({ ...JSON.parse(JSON.stringify(m)), ...keep });
+  S.settings = { ...S.settings, ...loc };
+}
+async function syncNow(manual) {
+  const cfg = S?._sync;
+  if (!cfg) return;
+  if (syncBusy) return syncSoon(1500);
+  if (!navigator.onLine) {
+    if (manual) toast('Pas de connexion internet');
+    return;
+  }
+  syncBusy = true;
+  let changed = false;
+  let again = false;
+  try {
+    if (cfg.pair && Date.now() > cfg.pair.exp) LifeSync.drop(cfg, cfg.pair.id), delete cfg.pair;
+    for (let i = 0; i < 3; i++) {
+      const remote = await LifeSync.pull(cfg);
+      if (!S?._sync) return;
+      const local = syncPayload();
+      const first = !S._syncBase;
+      let merged = remote.data ? LifeSync.merge(first ? undefined : S._syncBase, local, remote.data) : local;
+      if (first && remote.data) merged = dedupeJoin(merged);
+      changed = !LifeSync.eq(merged, local);
+      if (changed && syncBlocked() && !manual) return syncSoon(4000);
+      let pushed = '';
+      if (!remote.data || !LifeSync.eq(merged, remote.data)) {
+        const v = await LifeSync.version(cfg).catch(() => '');
+        if (v && remote.version && v !== remote.version && i < 2) continue; // l'autre appareil vient d'écrire : on refusionne
+        pushed = (await LifeSync.push(cfg, merged)) || '-';
+      }
+      if (changed) applyMerged(merged);
+      // Les deux appareils ont écrit au même moment ? Si notre version a été remplacée,
+      // on garde l'ancienne base : la prochaine fusion remettra nos changements.
+      if (pushed) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const now = await LifeSync.version(cfg).catch(() => '');
+        if (now && pushed !== '-' && now !== pushed) {
+          again = true;
+          break;
+        }
+      }
+      S._syncBase = merged;
+      S._sync.at = Date.now();
+      S._sync.err = '';
+      break;
+    }
+  } catch (e) {
+    if (S?._sync) S._sync.err = e.status === 401 ? 'Jeton GitHub refusé ou expiré' : e.status === 404 ? 'Copie introuvable sur GitHub' : 'Pas de connexion à GitHub';
+    if (manual) toast(S?._sync?.err || 'Erreur de synchronisation');
+  } finally {
+    syncBusy = false;
+  }
+  if (!S) return;
+  await flush();
+  if (changed && !syncBlocked()) render();
+  else if (tab === 'reglages' && !syncBlocked()) render();
+  if (again) syncSoon(800);
+  if (changed) toast('Mis à jour depuis ton autre appareil');
+  else if (manual && !S._sync?.err) toast('Synchronisé ✓');
+}
+function syncCard() {
+  const c = S._sync;
+  if (!c)
+    return `<div class="card list syncc">
+    <p class="sdesc">Les mêmes données sur ton ordinateur et ton téléphone. Tout est chiffré avant de partir : seuls tes appareils peuvent le lire.</p>
+    <button type="button" class="rowbtn" data-act="sync-first">${icon('up', 16)} Commencer ici (ordinateur)</button>
+    <button type="button" class="rowbtn" data-act="sync-join">${icon('down', 16)} J'ai un code de jumelage</button>
+  </div>`;
+  const when = c.at ? new Date(c.at).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'jamais';
+  return `<div class="card list syncc">
+    <div class="prow"><span><i class="sdot ${c.err ? 'bad' : 'ok'}"></i>${c.err ? h(c.err) : 'Synchronisé'}</span><small>${when}</small></div>
+    <button type="button" class="rowbtn" data-act="sync-now">${icon('spark', 16)} Synchroniser maintenant</button>
+    <button type="button" class="rowbtn" data-act="sync-pair">${icon('plus', 16)} Jumeler un autre appareil</button>
+    <button type="button" class="rowbtn dim" data-act="sync-stop">${icon('close', 16)} Arrêter sur cet appareil</button>
+  </div>`;
+}
+const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=LIFE%20OS%20synchro';
+function syncFirstSheet() {
+  sheet({
+    title: 'Synchroniser tes appareils',
+    saveLabel: 'Activer',
+    intro: `<ol class="steps">
+      <li>Ouvre <a href="${TOKEN_URL}" target="_blank" rel="noopener">ce lien GitHub</a> (connecte-toi si demandé).</li>
+      <li>À <b>Expiration</b>, choisis <b>No expiration</b>. La case <b>gist</b> est déjà cochée : ne coche rien d'autre.</li>
+      <li>En bas, touche <b>Generate token</b>, puis copie le code qui commence par <b>ghp_</b>.</li>
+      <li>Colle-le ici et touche <b>Activer</b>.</li></ol>
+      <small class="sfine">Ce jeton permet seulement de gérer des « gists ». Tes données y sont gardées chiffrées, illisibles pour GitHub.</small>`,
+    fields: [{ name: 'token', label: 'Jeton GitHub', ph: 'ghp_…', required: true }],
+    onSave(v) {
+      syncStart(String(v.token || '').trim());
+      return false;
+    },
+  });
+}
+async function syncStart(token) {
+  if (!/^(ghp_|github_pat_|gho_)\w{20,}$/.test(token)) return toast('Colle le jeton complet (il commence par ghp_)');
+  toast('Connexion à GitHub…');
+  try {
+    const login = await LifeSync.checkToken(token);
+    const own = syncOwner();
+    if (own && login.toLowerCase() !== own.toLowerCase()) return toast(`Ce jeton est celui de ${login}, pas de ${own}`);
+    await flush();
+    const cfg = await LifeSync.create(token, syncPayload());
+    S._sync = { gist: cfg.gist, key: cfg.key, token: cfg.token, at: Date.now(), err: '' };
+    S._syncBase = syncPayload();
+    await flush();
+    $('#sheet').close();
+    render();
+    syncPair();
+  } catch (e) {
+    toast(e.status === 401 ? 'Jeton refusé : recopie-le' : 'Impossible de joindre GitHub');
+  }
+}
+async function syncPair() {
+  const cfg = S._sync;
+  if (!cfg) return;
+  toast('Création du code…');
+  try {
+    if (cfg.pair) LifeSync.drop(cfg, cfg.pair.id);
+    const o = await LifeSync.offer(cfg);
+    cfg.pair = { id: o.pairGist, exp: o.exp };
+    save();
+    info(
+      'Code de jumelage',
+      `<div class="paircode">${o.code}</div>
+      <ol class="steps"><li>Sur ton <b>téléphone</b>, ouvre LIFE OS → <b>Réglages</b> → <b>Synchronisation</b>.</li>
+      <li>Touche <b>J'ai un code de jumelage</b> et tape ce code.</li></ol>
+      <small class="sfine">Valable 15 minutes, une seule fois.</small>`,
+    );
+  } catch (e) {
+    toast(e.status === 401 ? 'Jeton GitHub refusé ou expiré' : 'Impossible de créer le code');
+  }
+}
+function syncJoinSheet() {
+  sheet({
+    title: 'Jumeler cet appareil',
+    saveLabel: 'Jumeler',
+    intro: `<ol class="steps"><li>Sur ton <b>ordinateur</b> : Réglages → Synchronisation → <b>Jumeler un autre appareil</b> (ou <b>Commencer ici</b> la première fois).</li><li>Tape ici le code affiché.</li></ol>
+      <small class="sfine">Les données de cet appareil et celles de l'autre seront combinées.</small>`,
+    fields: [{ name: 'code', label: 'Code de jumelage', ph: 'ABCD-EFGH-JKMN', required: true }],
+    onSave(v) {
+      syncJoin(v.code);
+      return false;
+    },
+  });
+}
+async function syncJoin(code) {
+  const owner = syncOwner();
+  if (!owner) return toast('Ouvre l\'app depuis son adresse github.io');
+  toast('Recherche du code…');
+  try {
+    const cfg = await LifeSync.join(owner, code);
+    S._sync = { ...cfg, at: 0, err: '' };
+    delete S._syncBase;
+    $('#sheet').close();
+    await syncNow(true);
+    render();
+  } catch (e) {
+    toast(e.status === 0 ? e.message : e.status === 404 ? 'Code introuvable : vérifie-le, ou crée-en un nouveau' : e.status === 410 ? 'Code expiré : crée-en un nouveau' : 'Impossible de joindre GitHub');
+  }
+}
 
 // ----- Import Desjardins (fichier CSV ou OFX d'AccèsD) -----
 const BANK_HOW = `<details class="howto"><summary>Comment obtenir le fichier ?</summary><ol>
@@ -2383,6 +2608,17 @@ async function onAct(e) {
     }
     case 'tx-new': return forms.tx();
     case 'money-add': return moneyAdd();
+    case 'sync-first': return syncFirstSheet();
+    case 'sync-join': return syncJoinSheet();
+    case 'sync-pair': return syncPair();
+    case 'sync-now':
+      toast('Synchronisation…');
+      return syncNow(true);
+    case 'sync-stop':
+      if (!confirm('Arrêter la synchronisation sur cet appareil ? Tes données restent ici.')) return;
+      delete S._sync;
+      delete S._syncBase;
+      break;
     case 'bank-import':
       if ($('#sheet').open) $('#sheet').close();
       return $('#bankFile').click();
@@ -2737,7 +2973,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.6';
+const APP_VERSION = '4.7';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
