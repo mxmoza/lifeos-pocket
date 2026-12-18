@@ -1757,7 +1757,8 @@ function bankGuessAcc(a) {
   const same = S.accounts.filter((x) => x.kind === a.kind);
   const named = same.filter((x) => /desjardins|visa|caisse/i.test(x.name));
   const pick = named.length === 1 ? named[0] : same.length === 1 && /desjardins|visa|caisse/i.test(same[0].name) ? same[0] : null;
-  return pick && !Object.values(S.settings.bankMap || {}).includes(pick.id) ? pick.id : 'new';
+  // Même compte même s'il a déjà été importé dans l'autre format (CSV ↔ OFX)
+  return pick ? pick.id : 'new';
 }
 async function bankFiles(files) {
   hiddenAt = 0;
@@ -1868,7 +1869,8 @@ function bankApply(accts) {
       const mk = BankImport.merchant(ft.desc);
       const same = (t) => Math.abs(Number(t.amount) - amount) < 0.005;
       // Même opération déjà importée depuis l'autre format (CSV ↔ OFX)
-      if (S.tx.some((t) => t.ext && t.account === accId && t.type === type && same(t) && t.date === ft.date && BankImport.merchant(t.note) === mk)) {
+      const pre = ft.id.split('|')[0];
+      if (S.tx.some((t) => t.ext && t.account === accId && t.type === type && same(t) && t.date === ft.date && (!t.ext.startsWith(pre + '|') || BankImport.merchant(t.note) === mk))) {
         r.dup++;
         continue;
       }
