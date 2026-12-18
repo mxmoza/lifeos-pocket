@@ -1,7 +1,8 @@
 'use strict';
 /*
  * Import des activités de montre (COROS, Garmin…), lu entièrement dans l'appareil.
- * Formats : .fit (natif des montres), .gpx, .tcx, .csv (liste Garmin Connect)
+ * Formats : .fit (natif des montres), .gpx, .tcx, .csv (liste Garmin Connect),
+ * et l'export MyFitnessPal (.zip ou .csv : nutrition, poids, exercices)
  * et .zip (export Garmin « fichier d'origine » ou export complet du compte).
  * Rien n'est envoyé : les fichiers sont lus ici puis oubliés.
  */
@@ -220,6 +221,82 @@ const WatchImport = (() => {
       .filter(Boolean);
   }
 
+  // ---------- Export MyFitnessPal (Premium : Nutrition, Progrès, Exercice) ----------
+  const normH = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  function mfpDate(s) {
+    s = String(s || '').trim();
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    m = s.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})/);
+    if (!m) return null;
+    // Format américain M/J/AAAA, sauf si le premier nombre ne peut pas être un mois.
+    const [a, b] = Number(m[1]) > 12 ? [m[2], m[1]] : [m[1], m[2]];
+    return `${m[3]}-${a.padStart(2, '0')}-${b.padStart(2, '0')}`;
+  }
+  const mfpNum = (s) => {
+    const v = Number(String(s ?? '').replace(/[\s\u00a0]/g, '').replace(',', '.'));
+    return Number.isFinite(v) ? v : null;
+  };
+  // Renvoie le type de fichier MyFitnessPal reconnu, ou null.
+  function mfpKind(head) {
+    const h = head.map(normH);
+    const has = (...n) => h.some((x) => n.some((y) => x.startsWith(y)));
+    if (!has('date')) return null;
+    if (has('meal', 'repas') && has('calories', 'energie')) return 'food';
+    if (has('exercise', 'exercice')) return 'exercise';
+    if (has('weight', 'poids')) return 'progress';
+    return null;
+  }
+  function parseMfp(text, res) {
+    const rows = csvRows(text.replace(/^\uFEFF/, ''));
+    if (rows.length < 2) return false;
+    const kind = mfpKind(rows[0]);
+    if (!kind) return false;
+    const h = rows[0].map(normH);
+    const col = (...n) => h.findIndex((x) => n.some((y) => x.startsWith(y)));
+    const iDate = col('date');
+    if (kind === 'food') {
+      const iK = col('calories', 'energie');
+      const iP = col('protein', 'proteine');
+      const iC = col('carbohydrate', 'glucide');
+      const iF = h.findIndex((x) => /^(fat|lipide|matieres grasses|graisses)/.test(x));
+      for (const r of rows.slice(1)) {
+        const d = mfpDate(r[iDate]);
+        if (!d) continue;
+        const o = (res.food[d] ||= { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+        o.kcal += mfpNum(r[iK]) || 0;
+        if (iP >= 0) o.protein += mfpNum(r[iP]) || 0;
+        if (iC >= 0) o.carbs += mfpNum(r[iC]) || 0;
+        if (iF >= 0) o.fat += mfpNum(r[iF]) || 0;
+      }
+    } else if (kind === 'progress') {
+      const iW = col('weight', 'poids');
+      const lbs = /lb/.test(h[iW]);
+      const kg = /kg/.test(h[iW]);
+      const list = rows.slice(1).map((r) => [mfpDate(r[iDate]), mfpNum(r[iW])]).filter(([d, v]) => d && v > 0);
+      const med = list.map((x) => x[1]).sort((a, b) => a - b)[Math.floor(list.length / 2)] || 0;
+      const toKg = lbs || (!kg && med > 140) ? 0.45359237 : 1;
+      for (const [d, v] of list) res.weights.push({ date: d, kg: Math.round(v * toKg * 10) / 10 });
+    } else {
+      const iN = col('exercise', 'exercice');
+      const iK = col('exercise calories', 'calories', 'calories brulees');
+      const iM = col('exercise minutes', 'minutes', 'duree');
+      const iS = col('steps', 'pas');
+      for (const r of rows.slice(1)) {
+        const d = mfpDate(r[iDate]);
+        if (!d) continue;
+        const steps = iS >= 0 ? mfpNum(r[iS]) : null;
+        if (steps > 0) res.steps[d] = Math.max(res.steps[d] || 0, steps);
+        const min = iM >= 0 ? mfpNum(r[iM]) : null;
+        const name = String(r[iN] || '').trim();
+        if (min > 0 && name && !/adjust|ajustement|tracker|calorie/i.test(name))
+          res.mfpEx.push({ date: d, name, kind: kindFromText(name), minutes: Math.round(min), kcal: iK >= 0 ? Math.round(mfpNum(r[iK]) || 0) || null : null });
+      }
+    }
+    res.mfp = true;
+    return true;
+  }
+
   // ---------- ZIP ----------
   async function inflate(bytes) {
     const ds = new DecompressionStream('deflate-raw');
@@ -277,6 +354,7 @@ const WatchImport = (() => {
         const text = new TextDecoder().decode(buf);
         if (ext === 'gpx' || /<gpx[\s>]/.test(text.slice(0, 2000))) acts = parseGpx(text);
         else if (ext === 'tcx' || /<TrainingCenterDatabase/.test(text.slice(0, 2000))) acts = parseTcx(text);
+        else if (ext === 'csv' && parseMfp(text, res)) return;
         else if (ext === 'csv') acts = parseCsv(text);
         else throw new Error('format');
       }
@@ -287,10 +365,10 @@ const WatchImport = (() => {
     }
   }
   async function read(files) {
-    const res = { acts: [], bad: [], empty: 0 };
+    const res = { acts: [], bad: [], empty: 0, food: {}, weights: [], steps: {}, mfpEx: [], mfp: false };
     for (const f of files) await readOne(f.name, await f.arrayBuffer(), 0, res);
     return res;
   }
 
-  return { read, parseFit, parseGpx, parseTcx, parseCsv, kindFromText };
+  return { read, parseFit, parseGpx, parseTcx, parseCsv, parseMfp, kindFromText };
 })();

@@ -929,7 +929,7 @@ function nutriTile() {
   const pct = Math.min(100, (k / g) * 100);
   const mac = [['P', m.protein], ['G', m.carbs], ['L', m.fat]].filter((x) => x[1] != null);
   return `<div class="tile span2 nutt" data-act="open" data-v="nutrition" role="button" tabindex="0">
-      <div class="tl-top"><span class="tl-h">Nutrition</span>${m.src === 'sante' ? '<span class="pill n">MyFitnessPal</span>' : ''}</div>
+      <div class="tl-top"><span class="tl-h">Nutrition</span>${m.src === 'sante' || m.src === 'mfp' ? '<span class="pill n">MyFitnessPal</span>' : ''}</div>
       <b class="tl-v">${k ? fmtN(k) : '–'}<small> / ${fmtN(g)} kcal</small></b>
       <div class="hbar"><i class="${k > g * 1.1 ? 'over' : ''}" data-ak="kcal" data-ap="width" style="width:${pct}%"></i></div>
       <small class="tl-s">${mac.length ? mac.map(([l, v]) => `${l} ${fmtN(v)} g`).join(' · ') : k ? `Reste ${fmtN(Math.max(0, g - k))} kcal` : "Qu'as-tu mangé ?"}</small>
@@ -961,7 +961,8 @@ function panelHTML(p) {
       `<div class="stepper"><button type="button" data-act="kcal" data-v="-100" aria-label="Moins 100">−</button><b>${m.kcal ? fmtN(m.kcal) : '–'}<small> kcal</small></b><button type="button" data-act="kcal" data-v="100" aria-label="Plus 100">+</button></div>
       <div class="quickk">${[250, 500, 800].map((v) => `<button type="button" data-act="kcal" data-v="${v}">+${v}</button>`).join('')}</div>
       <div class="plabel">Macros (g)</div><div class="macs">${mi('protein', 'Protéines')}${mi('carbs', 'Glucides')}${mi('fat', 'Lipides')}</div>
-      <button type="button" class="btn light syncb" data-act="health-sync">${icon('spark', 16)} Prendre dans MyFitnessPal</button>`
+      <button type="button" class="btn light syncb" data-act="health-sync">${icon('spark', 16)} Prendre dans MyFitnessPal</button>
+      <button type="button" class="linkbtn mfpimp" data-act="watch-import">Importer l'export MyFitnessPal (.zip)</button>`
     );
   }
   if (p === 'coran') return head('Coran') + stepper('quran', e.quran || 0, 5, 'min');
@@ -1173,7 +1174,7 @@ function healthCard() {
       </ol>
       <button type="button" class="linkbtn" data-act="health-paste">Coller le texte à la main</button>
     </details>
-    <div class="hmeta">Séances détaillées (fichier .fit) : <button type="button" class="linkbtn" data-act="watch-import">Importer</button>${imported ? ` · ${imported} importée${imported > 1 ? 's' : ''}` : ''}</div>
+    <div class="hmeta">Fichier montre (.fit) ou export MyFitnessPal (.zip) : <button type="button" class="linkbtn" data-act="watch-import">Importer</button>${imported ? ` · ${imported} importée${imported > 1 ? 's' : ''}` : ''}</div>
   </div>`;
 }
 async function syncHealth() {
@@ -1258,7 +1259,7 @@ function viewSante() {
     ${wk.slice(0, 20).map((x) => {
       const vol = (x.sets || []).reduce((s, st) => s + (Number(st.reps) || 0) * (Number(st.kg) || 0), 0);
       const ic = SPORTS.find((s) => s[0] === (KIND_TO_SPORT[x.kind] || 'autre'))?.[2] || '✨';
-      return `<div class="row" data-act="wo-edit" data-v="${x.id}"><span class="wic">${ic}</span><div class="l"><div>${h(x.kind)}${x.ext ? ' <span class="tag">montre</span>' : ''}</div><div>${shortDate(x.date)}${x.minutes ? ' · ' + x.minutes + ' min' : ''}${x.km ? ' · ' + fmtN(x.km) + ' km' : ''}${x.hr ? ' · ' + x.hr + ' bpm' : ''}${x.kcal ? ' · ' + x.kcal + ' kcal' : ''}${vol ? ' · ' + Math.round(vol) + ' kg soulevés' : ''}</div></div><div class="r muted">›</div></div>`;
+      return `<div class="row" data-act="wo-edit" data-v="${x.id}"><span class="wic">${ic}</span><div class="l"><div>${h(x.kind)}${x.ext ? ` <span class="tag">${x.ext.startsWith('mfp|') ? 'MyFitnessPal' : 'montre'}</span>` : ''}</div><div>${shortDate(x.date)}${x.minutes ? ' · ' + x.minutes + ' min' : ''}${x.km ? ' · ' + fmtN(x.km) + ' km' : ''}${x.hr ? ' · ' + x.hr + ' bpm' : ''}${x.kcal ? ' · ' + x.kcal + ' kcal' : ''}${vol ? ' · ' + Math.round(vol) + ' kg soulevés' : ''}</div></div><div class="r muted">›</div></div>`;
     }).join('') || '<div class="empty">Aucune séance.</div>'}
   </div>`;
 }
@@ -2073,14 +2074,45 @@ $('#watchFile').addEventListener('change', async (e) => {
     markSport(date, a.kind);
     added++;
   }
+  // Export MyFitnessPal : nutrition par jour, poids, pas et exercices.
+  const foodDays = Object.keys(res.food);
+  for (const d of foodDays) {
+    const f = res.food[d];
+    const m = (S.meals[d] ||= {});
+    Object.assign(m, { kcal: Math.round(f.kcal) || null, protein: Math.round(f.protein) || null, carbs: Math.round(f.carbs) || null, fat: Math.round(f.fat) || null, src: 'mfp' });
+  }
+  let wAdded = 0;
+  for (const w of res.weights) {
+    const old = S.weights.find((x) => x.date === w.date);
+    if (old) old.kg = w.kg;
+    else S.weights.push({ id: uid(), ...w }), wAdded++;
+  }
+  for (const [d, n] of Object.entries(res.steps)) {
+    const hd = (S.health[d] ||= { at: new Date().toISOString() });
+    hd.steps = Math.max(hd.steps || 0, n);
+  }
+  for (const x of res.mfpEx) {
+    const ext = `mfp|${x.date}|${x.name}`;
+    if (seen.has(ext)) {
+      dup++;
+      continue;
+    }
+    seen.add(ext);
+    S.workouts.push({ id: uid(), ext, date: x.date, kind: x.kind, minutes: x.minutes, km: null, hr: null, maxHr: null, kcal: x.kcal, sets: [], note: x.name });
+    markSport(x.date, x.kind);
+    added++;
+  }
   S.settings.lastWatchImport = today();
   save();
   render();
+  const mfpRep = res.mfp
+    ? `<div class="rep"><div><small>Jours de nutrition</small><b class="pos">${foodDays.length}</b></div><div><small>Pesées</small><b>${res.weights.length}</b></div></div>`
+    : '';
   info(
-    'Import de la montre',
-    `<div class="rep"><div><small>Activités ajoutées</small><b class="pos">${added}</b></div><div><small>Déjà présentes</small><b>${dup}</b></div></div>
+    res.mfp ? 'Import MyFitnessPal' : 'Import de la montre',
+    `${mfpRep}<div class="rep"><div><small>Activités ajoutées</small><b class="pos">${added}</b></div><div><small>Déjà présentes</small><b>${dup}</b></div></div>
     ${res.bad.length ? `<div class="note">Fichiers non reconnus (${res.bad.length}) : ${h(res.bad.slice(0, 5).join(', '))}${res.bad.length > 5 ? '…' : ''}</div>` : ''}
-    ${res.empty && !added && !dup ? '<div class="note">Certains fichiers ne contenaient aucune activité (ex. données de sommeil ou de pas).</div>' : ''}`,
+    ${res.empty && !added && !dup && !res.mfp ? '<div class="note">Certains fichiers ne contenaient aucune activité (ex. données de sommeil ou de pas).</div>' : ''}`,
   );
 });
 
@@ -2104,7 +2136,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.1';
+const APP_VERSION = '4.2';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
