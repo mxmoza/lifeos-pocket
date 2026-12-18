@@ -701,7 +701,7 @@ function installCard() {
   if (isStandalone() || S.settings.installHidden) return '';
   let how;
   if (isIOS)
-    how = `<ol class="steps"><li>Dans <b>Safari</b>, touche <b>Partager</b> (le carré avec la flèche vers le haut).</li><li>Choisis <b>« Sur l'écran d'accueil »</b> puis <b>Ajouter</b>.</li><li>Ouvre LIFE OS depuis la nouvelle icône, puis touche <b>Restaurer</b> avec ta sauvegarde.</li></ol>
+    how = `<ol class="steps"><li>Dans <b>Safari</b>, touche <b>•••</b> à droite de la barre d'adresse, puis <b>Partager</b>.</li><li>Touche <b>Voir plus</b> si besoin, puis <b>« Sur l'écran d'accueil »</b>.</li><li>Garde l'option <b>app web</b> activée, puis touche <b>Ajouter</b>.</li><li>Ouvre LIFE OS depuis la nouvelle icône, puis touche <b>Restaurer</b> avec ta sauvegarde.</li></ol>
       <div class="note">L'app installée a son propre coffre, séparé de Safari : touche d'abord <b>Sauvegarder</b> ici pour emporter tes données.</div>`;
   else if (installEvt) how = `<div class="muted" style="font-size:14px">Un clic et LIFE OS s'ouvre comme une vraie app, avec ses données.</div>`;
   else
