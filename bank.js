@@ -1,0 +1,269 @@
+// Import bancaire (Desjardins AccèsD et fichiers semblables) : CSV ou OFX/QFX.
+// Lecture 100 % locale : rien ne quitte l'appareil.
+'use strict';
+const BankImport = (() => {
+  const strip = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  function decode(buf) {
+    if (typeof buf === 'string') return buf.replace(/^\uFEFF/, '');
+    const u8 = new Uint8Array(buf);
+    let t;
+    try {
+      t = new TextDecoder('utf-8', { fatal: true }).decode(u8);
+    } catch {
+      t = new TextDecoder('windows-1252').decode(u8); // Desjardins exporte souvent en Latin-1
+    }
+    return t.replace(/^\uFEFF/, '');
+  }
+
+  // Montant : « 1 234,56 », « 1,234.56 », « -12.30 $ », « (12.30) »
+  function money(s) {
+    let x = String(s ?? '').replace(/[\s\u00a0\u202f$]/g, '');
+    if (!x) return null;
+    let neg = false;
+    if (/^\(.*\)$/.test(x)) (neg = true), (x = x.slice(1, -1));
+    if (/-$/.test(x)) (neg = true), (x = x.slice(0, -1));
+    const c = x.lastIndexOf(',');
+    const d = x.lastIndexOf('.');
+    if (c > -1 && d > -1) x = c > d ? x.replace(/\./g, '').replace(',', '.') : x.replace(/,/g, '');
+    else if (c > -1) x = /,\d{3}$/.test(x) && x.split(',').length > 2 ? x.replace(/,/g, '') : x.replace(',', '.');
+    const n = Number(x);
+    if (!Number.isFinite(n)) return null;
+    return neg ? -Math.abs(n) : n;
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  function day(s) {
+    const t = String(s ?? '').trim();
+    let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    m = t.match(/^(\d{4})(\d{2})(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+    if (m) {
+      let [a, b] = [Number(m[1]), Number(m[2])];
+      // Jour/mois au Québec ; mois/jour si le 2e nombre dépasse 12
+      const [dd, mm] = b > 12 ? [b, a] : [a, b];
+      return `${m[3]}-${pad(mm)}-${pad(dd)}`;
+    }
+    return null;
+  }
+
+  function splitCsv(text) {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
+    const count = (ch) => lines.reduce((s, l) => s + (l.split(ch).length - 1), 0);
+    const delim = [',', ';', '\t'].sort((a, b) => count(b) - count(a))[0];
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') (cell += '"'), i++;
+          else q = false;
+        } else cell += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) row.push(cell), (cell = '');
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell);
+        if (row.some((c) => c.trim())) rows.push(row.map((c) => c.trim()));
+        (row = []), (cell = '');
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (row.some((c) => c.trim())) rows.push(row.map((c) => c.trim()));
+    return rows;
+  }
+
+  // Codes de compte Desjardins
+  function djKind(code, folio) {
+    const c = strip(code).toUpperCase();
+    if (/^EOP|^CH|CHEQ/.test(c)) return 'Chèque';
+    if (/VISA|MASTER|CARTE|^CC$|^CR$/.test(c)) return 'Carte de crédit';
+    if (/^MC|MARGE/.test(c)) return 'Marge de crédit';
+    if (/^PR|PRET|HYP/.test(c)) return 'Prêt';
+    if (/^E|^CS|^CET|^RE|^CELI|^TFSA/.test(c)) return 'Épargne';
+    // Numéro de carte masqué (16 chiffres, sans tirets de folio)
+    if (!/-/.test(folio) && String(folio).replace(/\D/g, '').length >= 12) return 'Carte de crédit';
+    return 'Compte';
+  }
+  const debtKind = (k) => k === 'Carte de crédit' || k === 'Marge de crédit' || k === 'Prêt';
+
+  function addTx(map, key, base, tx) {
+    let a = map.get(key);
+    if (!a) map.set(key, (a = { ...base, key, txs: [], balance: null, balDate: null, _bi: -1 }));
+    a.txs.push(tx);
+    return a;
+  }
+
+  // Format AccèsD sans en-tête : Caisse, Folio, Type, Date, Séquence, Descriptif, Chèque, Retrait, Dépôt, …, Solde
+  function parseDesjardins(rows) {
+    const map = new Map();
+    rows.forEach((c, i) => {
+      if (c.length < 9 || !/^\d{4}[/-]\d{2}[/-]\d{2}$/.test(c[3])) return;
+      const date = day(c[3]);
+      const folio = c[1];
+      const kind = djKind(c[2], folio);
+      const key = `dj|${folio}|${c[2]}`;
+      const out = money(c[7]) || money(c[11]) || 0;
+      const inn = money(c[8]) || money(c[12]) || (kind === 'Prêt' ? money(c[10]) : 0) || 0;
+      const amt = Math.round((Math.abs(inn) - Math.abs(out)) * 100) / 100;
+      if (!amt) return;
+      const seq = c[4] || String(i);
+      const a = addTx(map, key, { kind, label: `${c[2]} ${String(folio).slice(-4)}`, last: String(folio).replace(/\D/g, '').slice(-3) }, { date, amt, desc: c[5] || c[6] || '', id: `${key}|${date}|${seq}|${amt}` });
+      const bal = money(c[13] ?? c[c.length - 1]);
+      const order = `${date}|${String(seq).padStart(8, '0')}|${String(i).padStart(6, '0')}`;
+      if (bal != null && (a._bo == null || order >= a._bo)) {
+        a._bo = order;
+        a.balance = debtKind(kind) ? -Math.abs(bal) : bal;
+        a.balDate = date;
+      }
+    });
+    return [...map.values()];
+  }
+
+  // CSV avec en-tête (autres exports, cartes, autres banques)
+  function parseHeader(rows, name) {
+    const norm = (s) => strip(s).toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    let hi = -1;
+    let col = {};
+    for (let i = 0; i < Math.min(rows.length, 15) && hi < 0; i++) {
+      const hs = rows[i].map(norm);
+      const find = (re) => hs.findIndex((x) => re.test(x));
+      const c = {
+        date: find(/^(date|date de (l )?(transaction|operation|inscription|publication)|transaction date|posting date|posted date|date operation)$/),
+        desc: find(/desc|libelle|marchand|merchant|payee|beneficiaire|details|nom|name|memo/),
+        out: find(/retrait|debit|withdraw|sortie/),
+        inn: find(/depot|credit|deposit|entree/),
+        amt: find(/^(montant|amount|montant cad|amount cad)$/),
+        bal: find(/^(solde|balance)$/),
+        acc: find(/^(compte|account|carte|card|numero de compte|account number)$/),
+      };
+      if (c.date < 0) c.date = find(/date/);
+      if (c.date > -1 && (c.amt > -1 || c.out > -1 || c.inn > -1)) (hi = i), (col = c);
+    }
+    if (hi < 0) return [];
+    const base = strip(name || 'fichier').replace(/\.[a-z]+$/i, '');
+    const cardFile = /visa|master|carte|credit|card/i.test(base);
+    const map = new Map();
+    rows.slice(hi + 1).forEach((c, i) => {
+      const date = day(c[col.date]);
+      if (!date) return;
+      let amt;
+      if (col.amt > -1 && c[col.amt] !== '') amt = money(c[col.amt]);
+      else amt = Math.abs(money(c[col.inn]) || 0) - Math.abs(money(c[col.out]) || 0);
+      if (!amt) return;
+      const accName = col.acc > -1 ? c[col.acc] : '';
+      const key = `csv|${accName || base}`;
+      const kind = cardFile || /visa|master|carte|card/i.test(accName) ? 'Carte de crédit' : 'Compte';
+      const desc = col.desc > -1 ? c[col.desc] : '';
+      const a = addTx(map, key, { kind, label: accName || base, last: String(accName).replace(/\D/g, '').slice(-3), _amtCol: col.amt > -1 }, { date, amt: Math.round(amt * 100) / 100, desc, id: `${key}|${date}|${i}|${amt}|${strip(desc).slice(0, 24)}` });
+      const bal = col.bal > -1 ? money(c[col.bal]) : null;
+      if (bal != null && (!a.balDate || date >= a.balDate)) (a.balance = debtKind(kind) ? -Math.abs(bal) : bal), (a.balDate = date);
+    });
+    const out = [...map.values()];
+    // Relevé de carte en une colonne « Montant » : les achats y sont souvent positifs.
+    for (const a of out)
+      if (a.kind === 'Carte de crédit' && a._amtCol && a.txs.filter((t) => t.amt > 0).length > a.txs.length * 0.6) for (const t of a.txs) t.amt = -t.amt;
+    // L'identifiant ne doit pas dépendre de l'ordre des lignes : on numérote par jour.
+    for (const a of out) {
+      const n = {};
+      for (const t of a.txs) {
+        const k = `${t.date}|${t.amt}|${strip(t.desc).slice(0, 24)}`;
+        n[k] = (n[k] || 0) + 1;
+        t.id = `${a.key}|${k}|${n[k]}`;
+      }
+    }
+    return out;
+  }
+
+  function parseOfx(text) {
+    const tag = (s, t) => {
+      const m = s.match(new RegExp(`<${t}>([^<\\r\\n]*)`, 'i'));
+      return m ? m[1].trim() : '';
+    };
+    const out = [];
+    const blocks = text.split(/<(?:CC)?STMTRS>/i).slice(1);
+    for (const b of blocks) {
+      const isCC = /<CCACCTFROM>/i.test(b);
+      const acct = tag(b, 'ACCTID');
+      const type = tag(b, 'ACCTTYPE');
+      const kind = isCC ? 'Carte de crédit' : /CREDITLINE/i.test(type) ? 'Marge de crédit' : /SAVINGS/i.test(type) ? 'Épargne' : /CHECKING/i.test(type) ? 'Chèque' : djKind(acct.split(/[-\s]/).pop(), acct);
+      const key = `ofx|${acct}`;
+      const a = { key, kind, label: acct, last: acct.replace(/\D/g, '').slice(-3), txs: [], balance: null, balDate: null };
+      for (const s of b.split(/<STMTTRN>/i).slice(1)) {
+        const amt = money(tag(s, 'TRNAMT'));
+        const date = day(tag(s, 'DTPOSTED'));
+        if (!amt || !date) continue;
+        const nm = tag(s, 'NAME');
+        const memo = tag(s, 'MEMO');
+        const desc = nm && memo && !memo.toUpperCase().includes(nm.toUpperCase()) ? `${nm} – ${memo}` : memo.length > nm.length ? memo : nm;
+        a.txs.push({ date, amt: Math.round(amt * 100) / 100, desc: desc.replace(/&amp;/g, '&'), id: `${key}|${tag(s, 'FITID') || `${date}|${amt}|${desc}`}` });
+      }
+      const lb = b.split(/<LEDGERBAL>/i)[1];
+      if (lb) {
+        const bal = money(tag(lb, 'BALAMT'));
+        if (bal != null) (a.balance = bal), (a.balDate = day(tag(lb, 'DTASOF')) || null);
+      }
+      if (a.txs.length || a.balance != null) out.push(a);
+    }
+    return out;
+  }
+
+  function parse(buf, name = '') {
+    const text = decode(buf);
+    if (/<OFX>|<STMTTRN>/i.test(text)) return { format: 'OFX', accounts: parseOfx(text) };
+    const rows = splitCsv(text);
+    let accounts = parseDesjardins(rows);
+    if (!accounts.length) accounts = parseHeader(rows, name);
+    for (const a of accounts) delete a._bo, delete a._bi, delete a._amtCol;
+    return { format: 'CSV', accounts: accounts.filter((a) => a.txs.length || a.balance != null) };
+  }
+
+  // Marchand : la partie utile du descriptif (« Achat direct Interac / IGA EXTRA #8123 » → « IGA EXTRA »)
+  function merchant(desc) {
+    let s = strip(desc).toUpperCase();
+    const parts = s.split('/').map((x) => x.trim()).filter(Boolean);
+    if (parts.length > 1) s = parts[parts.length - 1];
+    s = s
+      .replace(/^(ACHAT( DIRECT)?( INTERAC)?|PAIEMENT( DIRECT| FACTURE| PREAUTORISE)?|PAIEMENT|ACHAT|POS|DEBIT|RETRAIT|DEPOT( DIRECT)?|ACCESD( INTERNET)?|INTERNET|INTERAC)\b[\s:-]*/g, '')
+      .replace(/[#*]\s*\w*\d\w*/g, ' ')
+      .replace(/\b\d[\d-]*\b/g, ' ')
+      .replace(/[^A-Z&' ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return s.split(' ').slice(0, 3).join(' ');
+  }
+
+  // Catégories courantes au Québec (nom de catégorie, type)
+  const RULES = [
+    [/\b(PAIE|SALAIRE|PAYROLL|DEPOT DIRECT|REMUNERATION|EMPLOYEUR)\b/, 'Salaire', 'revenu', 'in'],
+    [/\b(IGA|METRO|MAXI|PROVIGO|SUPER ?C|LOBLAWS|WALMART|COSTCO|ADONIS|AVRIL|SAVE ON|SOBEYS|FOOD BASICS|MARCHE|EPICERIE|BOUCHERIE|BOULANGERIE|PA DU|INTERMARCHE|RACHELLE)\b/, 'Épicerie', 'depense'],
+    [/\b(TIM HORTONS|MCDONALD|STARBUCKS|SUBWAY|A ?& ?W|UBER ?EATS|DOORDASH|SKIP ?THE|RESTO|RESTAURANT|PIZZA|ST ?HUBERT|BENNY|POULET|SUSHI|BURGER|CAFE|BAR|BISTRO|DOMINOS|KFC|PFK|THAI|SHAWARMA|POKE|COMMENSAL|SECOND CUP|VAN HOUTTE|DUNKIN|CHEZ)\b/, 'Restaurants', 'depense'],
+    [/\b(SHELL|ESSO|ULTRAMAR|PETRO|IRVING|HARNOIS|SONIC|CROWN|ESSENCE|GAZ|STM|RTC|EXO|OPUS|STL|RTL|UBER|LYFT|TAXI|SAAQ|STATIONNEMENT|PARKING|COMMUNAUTO|BIXI|VIA RAIL|AIR CANADA|TRANSAT|PNEU|GARAGE|NAPA)\b/, 'Transport', 'depense'],
+    [/\b(HYDRO|LOYER|HYPOTHEQUE|ENERGIR|VIDEOTRON|BELL|ROGERS|FIZZ|FIDO|KOODO|TELUS|VIRGIN|COGECO|EBOX|ASSURANCE|INTACT|BELAIR|LA CAPITALE|TAXES? (MUNICIPALE|SCOLAIRE)|VILLE DE)\b/, 'Logement', 'depense'],
+    [/\b(NETFLIX|SPOTIFY|APPLE ?COM|APPLE|ITUNES|DISNEY|CRAVE|PRIME VIDEO|AMAZON PRIME|YOUTUBE|GOOGLE|ICLOUD|PLAYSTATION|XBOX|STEAM|CHATGPT|OPENAI|ANTHROPIC|CLAUDE|PATREON|TWITCH|AUDIBLE|DEEZER)\b/, 'Abonnements', 'depense'],
+    [/\b(PHARMAPRIX|JEAN COUTU|UNIPRIX|FAMILIPRIX|BRUNET|PROXIM|PHARMACIE|CLINIQUE|DENTISTE|OPTOMETRISTE|PHYSIO|ENERGIE CARDIO|NAUTILUS|GYM|ECONOFITNESS|YMCA|FIT)\b/, 'Santé & sport', 'depense'],
+    [/\b(AMAZON|AMZN|WINNERS|SIMONS|DOLLARAMA|CANADIAN TIRE|IKEA|BEST BUY|SPORT ?EXPERTS|DECATHLON|SEPHORA|ZARA|H ?& ?M|UNIQLO|LA MAISON|RONA|HOME DEPOT|BMR|STAPLES|BUREAU EN GROS|SAQ|SQDC|SHEIN|TEMU|ALIEXPRESS|EBAY|ETSY)\b/, 'Magasinage', 'depense'],
+    [/\b(FRAIS|INTERETS?|INTEREST|FEE|COTISATION ANNUELLE)\b/, 'Frais bancaires', 'depense', 'out'],
+  ];
+  function guess(desc, amt) {
+    const s = ' ' + strip(desc).toUpperCase().replace(/[^A-Z0-9&' ]/g, ' ') + ' ';
+    for (const [re, cat, kind, dir] of RULES) {
+      if (dir === 'in' && amt < 0) continue;
+      if (dir === 'out' && amt > 0) continue;
+      if (kind === 'depense' && amt > 0) continue;
+      if (re.test(s)) return { cat, kind };
+    }
+    return null;
+  }
+  // Virement entre comptes ou paiement de carte : ce n'est pas une dépense.
+  const isTransfer = (desc) => /virement|transfert|transfer|paiement.*(visa|carte|master|marge)|visa desjardins|remboursement.*(carte|marge)|payment.*(thank|merci)|paiement.*merci|merci.*paiement|^paiement$|^payment$|paiement recu|retrait.*(epargne|ceti|celi)/i.test(strip(desc));
+  const isCardPayment = (desc) => /visa|mastercard|carte de credit|paiement.*carte|payment.*thank|paiement recu|merci/i.test(strip(desc));
+
+  return { parse, merchant, guess, isTransfer, isCardPayment, money, day, debtKind };
+})();
+if (typeof module !== 'undefined') module.exports = BankImport;

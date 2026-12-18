@@ -407,6 +407,8 @@ const IC = {
   up: '<path d="M7 17 17 7M9 7h8v8"/>',
   down: '<path d="M7 7l10 10M17 9v8H9"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  bank: '<path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/>',
   logo: '<path d="M5 19V5M5 19h14M9 15l3.5-4 3 2.5L19 8"/>',
 };
 const icon = (n, s = 20) =>
@@ -1304,7 +1306,7 @@ function txRow(t) {
 function cardTransactions() {
   const recent = recentTx(60);
   return `<div class="card">
-    <h2>Dernières transactions <button type="button" class="add" data-act="tx-new">＋</button></h2>
+    <h2>Dernières transactions <span class="h2b"><button type="button" class="add" data-act="bank-import">${icon('file', 15)} Desjardins</button><button type="button" class="add" data-act="tx-new">＋</button></span></h2>
     ${recent.length ? recent.map(txRow).join('') : '<div class="empty">Aucune transaction.</div>'}
   </div>`;
 }
@@ -1348,7 +1350,7 @@ function viewArgent() {
       <span class="tl-h">Solde total</span>
       <b class="tl-v ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</b>
       <small class="tl-s">${S.accounts.length} compte${S.accounts.length > 1 ? 's' : ''}</small>
-      <button type="button" class="plus" data-act="tx-new" aria-label="Nouvelle transaction">${icon('plus', 18)}</button>
+      <button type="button" class="plus" data-act="money-add" aria-label="Ajouter">${icon('plus', 18)}</button>
     </div>
     <div class="tile mnum" data-act="mpage" data-v="depenses" role="button" tabindex="0">
       <span class="tl-h">Dépensé ce mois</span><b class="tl-m neg">− ${fmt$(spent)}</b>
@@ -1726,6 +1728,238 @@ function info(title, html) {
   $('#sheet').showModal();
 }
 const accOpts = () => S.accounts.map((a) => [a.id, a.name]);
+
+// ----- Import Desjardins (fichier CSV ou OFX d'AccèsD) -----
+const BANK_HOW = `<details class="howto"><summary>Comment obtenir le fichier ?</summary><ol>
+  <li>Ouvre <b>AccèsD dans Safari</b> (desjardins.com), pas dans l'app Desjardins.</li>
+  <li><b>Rechercher des transactions</b> → <b>téléchargez la liste de transactions</b>.</li>
+  <li>Choisis la période, coche <b>tous tes comptes et ta carte</b>, format <b>CSV</b> (ou OFX), puis <b>Télécharger</b>.</li>
+  <li>Reviens ici : <b>＋</b> → <b>Importer Desjardins</b> → dossier <b>Téléchargements</b>.</li></ol>
+  <small>Le fichier est lu sur ton téléphone seulement. Réimporter la même période n'ajoute aucun doublon.</small></details>`;
+function moneyAdd() {
+  const last = S.settings.lastBankImport;
+  info(
+    'Ajouter',
+    `<div class="addch">
+      <button type="button" class="addopt" data-act="bank-import"><span>${icon('bank', 22)}</span><b>Importer Desjardins</b><small>${last ? `Dernier import : ${shortDate(last)}` : 'Fichier CSV ou OFX d\'AccèsD'}</small></button>
+      <button type="button" class="addopt" data-act="tx-new"><span>${icon('plus', 22)}</span><b>Transaction</b><small>Dépense, revenu ou virement</small></button>
+    </div>${BANK_HOW}`,
+  );
+}
+const dayGap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+const BANK_NAME = { 'Chèque': 'Desjardins chèque', 'Épargne': 'Desjardins épargne', 'Carte de crédit': 'Visa Desjardins', 'Marge de crédit': 'Marge Desjardins', 'Prêt': 'Prêt Desjardins', Compte: 'Desjardins' };
+function bankName(a, all) {
+  const base = BANK_NAME[a.kind] || 'Desjardins';
+  const twin = all.filter((x) => x.kind === a.kind).length > 1 || S.accounts.some((x) => x.name === base);
+  return twin && a.last ? `${base} ···${a.last}` : base;
+}
+function bankGuessAcc(a) {
+  const same = S.accounts.filter((x) => x.kind === a.kind);
+  const named = same.filter((x) => /desjardins|visa|caisse/i.test(x.name));
+  const pick = named.length === 1 ? named[0] : same.length === 1 && /desjardins|visa|caisse/i.test(same[0].name) ? same[0] : null;
+  return pick && !Object.values(S.settings.bankMap || {}).includes(pick.id) ? pick.id : 'new';
+}
+async function bankFiles(files) {
+  hiddenAt = 0;
+  const byKey = new Map();
+  let format = '';
+  for (const f of files) {
+    try {
+      const r = BankImport.parse(await f.arrayBuffer(), f.name);
+      format ||= r.format;
+      for (const a of r.accounts) {
+        const o = byKey.get(a.key);
+        if (!o) byKey.set(a.key, a);
+        else {
+          const ids = new Set(o.txs.map((t) => t.id));
+          o.txs.push(...a.txs.filter((t) => !ids.has(t.id)));
+          if (a.balDate && (!o.balDate || a.balDate >= o.balDate)) (o.balance = a.balance), (o.balDate = a.balDate);
+        }
+      }
+    } catch {
+      /* fichier illisible : ignoré */
+    }
+  }
+  const accts = [...byKey.values()];
+  if (!accts.length)
+    return info('Fichier non reconnu', `<div class="note">Choisis le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (pas un relevé PDF).</div>${BANK_HOW}`);
+  const map = (S.settings.bankMap ||= {});
+  const need = accts.filter((a) => !(map[a.key] && byId(S.accounts, map[a.key])));
+  if (!need.length) {
+    const r = bankApply(accts);
+    save();
+    render();
+    return bankReport(r);
+  }
+  sheet({
+    title: 'Importer Desjardins',
+    saveLabel: 'Importer',
+    fields: need.map((a, i) => ({
+      name: 'a' + i,
+      label: `${a.kind}${a.last ? ` ···${a.last}` : ''} · ${a.txs.length} opération${a.txs.length > 1 ? 's' : ''}${a.balance != null ? ` · solde ${fmt$(a.balance)}` : ''}`,
+      type: 'select',
+      value: bankGuessAcc(a),
+      options: [['new', `＋ Nouveau compte : ${bankName(a, accts)}`], ...accOpts(), ['skip', 'Ne pas importer']],
+    })),
+    onSave(v) {
+      need.forEach((a, i) => {
+        const x = v['a' + i];
+        if (x === 'skip') a.skip = true;
+        else if (x === 'new') {
+          const acc = { id: uid(), name: bankName(a, accts), kind: a.kind === 'Compte' ? 'Chèque' : a.kind, opening: 0 };
+          S.accounts.push(acc);
+          map[a.key] = acc.id;
+        } else map[a.key] = x;
+      });
+      const r = bankApply(accts);
+      setTimeout(() => bankReport(r), 80);
+    },
+  });
+}
+function bankCat(name, kind) {
+  let c = S.categories.find((x) => x.kind === kind && x.name.toLowerCase() === name.toLowerCase());
+  if (!c) S.categories.push((c = { id: uid(), name, kind, budget: null }));
+  return c.id;
+}
+function bankNote(desc) {
+  const d = String(desc || '').replace(/\s+/g, ' ').trim();
+  if (BankImport.isTransfer(d)) return d.slice(0, 70);
+  const parts = d.split('/').map((x) => x.trim()).filter((x) => /[a-zà-ÿ]{2}/i.test(x));
+  return (parts.length > 1 ? parts[parts.length - 1] : d).replace(/\s+#?\d{3,}\b.*$/, '').slice(0, 70) || d.slice(0, 70);
+}
+function learnCat(t, v) {
+  const mk = BankImport.merchant(t.note);
+  if (!mk) return;
+  (S.settings.merchCat ||= {})[mk] = v.category;
+  for (const x of S.tx) if (x !== t && x.ext && !x.category && x.type === v.type && BankImport.merchant(x.note) === mk) x.category = v.category;
+}
+// Solde d'un compte à une date (opérations jusqu'à ce jour inclus)
+function balanceAt(accId, d) {
+  let b = 0;
+  for (const t of S.tx) {
+    if (t.date > d) continue;
+    const m = Number(t.amount) || 0;
+    if (t.account === accId) b += t.type === 'revenu' ? m : -m;
+    if (t.type === 'transfert' && t.to === accId) b += m;
+  }
+  return b;
+}
+function bankApply(accts) {
+  const map = S.settings.bankMap || {};
+  const learned = S.settings.merchCat || {};
+  const seen = new Set();
+  for (const t of S.tx) {
+    if (t.ext) seen.add(t.ext);
+    if (t.ext2) seen.add(t.ext2);
+  }
+  const r = { added: 0, dup: 0, linked: 0, transfers: 0, uncat: 0, accs: [] };
+  const fresh = [];
+  for (const a of accts) {
+    const accId = !a.skip && map[a.key];
+    if (!accId || !byId(S.accounts, accId)) continue;
+    for (const ft of a.txs) {
+      if (seen.has(ft.id)) {
+        r.dup++;
+        continue;
+      }
+      seen.add(ft.id);
+      const type = ft.amt < 0 ? 'depense' : 'revenu';
+      const amount = Math.round(Math.abs(ft.amt) * 100) / 100;
+      const mk = BankImport.merchant(ft.desc);
+      const same = (t) => Math.abs(Number(t.amount) - amount) < 0.005;
+      // Même opération déjà importée depuis l'autre format (CSV ↔ OFX)
+      if (S.tx.some((t) => t.ext && t.account === accId && t.type === type && same(t) && t.date === ft.date && BankImport.merchant(t.note) === mk)) {
+        r.dup++;
+        continue;
+      }
+      // Opération saisie à la main : on la relie au lieu de la doubler
+      const manual = S.tx.find((t) => !t.ext && t.account === accId && t.type === type && same(t) && dayGap(t.date, ft.date) <= 3);
+      if (manual) {
+        manual.ext = ft.id;
+        const g = !manual.category && BankImport.guess(ft.desc, ft.amt);
+        if (g && g.kind === type) manual.category = bankCat(g.cat, g.kind);
+        r.linked++;
+        continue;
+      }
+      // Autre côté d'un virement déjà importé
+      const xfer = BankImport.isTransfer(ft.desc) || BankImport.isCardPayment(ft.desc);
+      const half = xfer && S.tx.find((t) => t.type === 'transfert' && same(t) && dayGap(t.date, ft.date) <= 3 && (type === 'revenu' ? t.to === accId && !t.ext2 : t.account === accId && !t.ext));
+      if (half) {
+        if (type === 'revenu') half.ext2 = ft.id;
+        else half.ext = ft.id;
+        r.dup++;
+        continue;
+      }
+      // L'autre côté avait été importé seul (ex. paiement Visa vu d'abord dans le compte chèque) : on en fait un virement
+      const other = xfer && S.tx.find((t) => t.ext && !t.ext2 && t.account !== accId && same(t) && dayGap(t.date, ft.date) <= 3 && t.type === (type === 'revenu' ? 'depense' : 'revenu') && (BankImport.isTransfer(t.note) || BankImport.isCardPayment(t.note)));
+      if (other) {
+        if (type === 'depense') (other.to = other.account), (other.account = accId);
+        else other.to = accId;
+        Object.assign(other, { type: 'transfert', category: '', ext2: ft.id });
+        r.transfers++;
+        continue;
+      }
+      fresh.push({ accId, kind: a.kind, ft, type, amount, mk, xfer });
+    }
+  }
+  const used = new Set();
+  const push = (t) => (S.tx.push({ id: uid(), to: '', category: '', ...t }), r.added++);
+  // Virements entre deux comptes du même fichier
+  for (const o of fresh) {
+    if (o.type !== 'depense' || used.has(o)) continue;
+    const p = fresh.find((i) => !used.has(i) && i.type === 'revenu' && i.accId !== o.accId && Math.abs(i.amount - o.amount) < 0.005 && dayGap(i.ft.date, o.ft.date) <= 3 && (o.xfer || i.xfer));
+    if (!p) continue;
+    used.add(o).add(p);
+    push({ ext: o.ft.id, ext2: p.ft.id, date: o.ft.date, type: 'transfert', amount: o.amount, account: o.accId, to: p.accId, note: bankNote(o.ft.desc) });
+    r.transfers++;
+  }
+  const cards = S.accounts.filter((a) => a.kind === 'Carte de crédit');
+  const cheques = S.accounts.filter((a) => a.kind === 'Chèque');
+  for (const o of fresh) {
+    if (used.has(o)) continue;
+    const acc = byId(S.accounts, o.accId);
+    const isCard = acc.kind === 'Carte de crédit';
+    // Paiement de la carte depuis le compte chèque (ou reçu sur la carte)
+    if (o.type === 'depense' && !isCard && cards.length === 1 && BankImport.isCardPayment(o.ft.desc)) {
+      push({ ext: o.ft.id, date: o.ft.date, type: 'transfert', amount: o.amount, account: o.accId, to: cards[0].id, note: bankNote(o.ft.desc) });
+      r.transfers++;
+      continue;
+    }
+    if (o.type === 'revenu' && isCard && cheques.length === 1 && o.xfer) {
+      push({ ext: '', ext2: o.ft.id, date: o.ft.date, type: 'transfert', amount: o.amount, account: cheques[0].id, to: o.accId, note: bankNote(o.ft.desc) });
+      r.transfers++;
+      continue;
+    }
+    let category = learned[o.mk] && S.categories.some((c) => c.id === learned[o.mk] && c.kind === o.type) ? learned[o.mk] : '';
+    if (!category) {
+      const g = BankImport.guess(o.ft.desc, o.type === 'depense' ? -o.amount : o.amount);
+      if (g && g.kind === o.type) category = bankCat(g.cat, g.kind);
+    }
+    if (!category && o.type === 'depense') r.uncat++;
+    push({ ext: o.ft.id, date: o.ft.date, type: o.type, amount: o.amount, account: o.accId, category, note: bankNote(o.ft.desc) });
+  }
+  // Le solde suit celui de Desjardins
+  for (const a of accts) {
+    const accId = !a.skip && map[a.key];
+    const acc = accId && byId(S.accounts, accId);
+    if (!acc) continue;
+    if (a.balance != null && a.balDate) acc.opening = Math.round((a.balance - balanceAt(acc.id, a.balDate)) * 100) / 100;
+    r.accs.push(acc);
+  }
+  S.settings.lastBankImport = today();
+  return r;
+}
+function bankReport(r) {
+  const uniq = [...new Set(r.accs)];
+  info(
+    'Import Desjardins',
+    `<div class="rep"><div><small>Opérations ajoutées</small><b class="pos">${r.added}</b></div><div><small>Déjà présentes</small><b>${r.dup + r.linked}</b></div></div>
+    ${uniq.map((a) => { const b = balance(a.id); return `<div class="row"><div class="l"><div>${h(a.name)}</div><div>${h(a.kind || '')}</div></div><div class="r ${b < 0 ? 'neg' : ''}">${fmt$(b)}</div></div>`; }).join('')}
+    ${r.transfers ? `<div class="note">${r.transfers} virement${r.transfers > 1 ? 's' : ''} entre tes comptes (pas compté${r.transfers > 1 ? 's' : ''} comme dépense).</div>` : ''}
+    ${r.linked ? `<div class="note">${r.linked} opération${r.linked > 1 ? 's' : ''} que tu avais déjà entrée${r.linked > 1 ? 's' : ''} à la main : reliée${r.linked > 1 ? 's' : ''}, pas doublée${r.linked > 1 ? 's' : ''}.</div>` : ''}
+    ${r.uncat ? `<div class="note">${r.uncat} dépense${r.uncat > 1 ? 's' : ''} sans catégorie. Touche-la dans Transactions et choisis la catégorie : l'app retiendra ce marchand pour les prochains imports.</div>` : ''}`,
+  );
+}
 const byId = (list, id) => list.find((x) => x.id === id);
 const remove = (list, id) => list.splice(list.findIndex((x) => x.id === id), 1);
 
@@ -1749,6 +1983,7 @@ const forms = {
         if (!(v.amount > 0)) return toast('Montant invalide'), false;
         if (v.type === 'transfert' && (!v.to || v.to === v.account)) return toast('Choisis un autre compte de destination'), false;
         if (v.type !== 'transfert') v.to = '';
+        if (!isNew && t.ext && v.category && v.category !== t.category && v.type !== 'transfert') learnCat(t, v);
         if (isNew) S.tx.push({ id: uid(), ...v });
         else Object.assign(t, v);
       },
@@ -1762,7 +1997,7 @@ const forms = {
       title: isNew ? 'Nouveau compte' : a.name,
       fields: [
         { name: 'name', label: 'Nom', value: a.name, required: true, ph: 'Ex. : Desjardins chèque' },
-        { name: 'kind', label: 'Type', type: 'select', value: a.kind, options: ['Chèque', 'Épargne', 'Carte de crédit', 'Comptant', 'Placement', 'Prêt'].map((x) => [x, x]) },
+        { name: 'kind', label: 'Type', type: 'select', value: a.kind, options: ['Chèque', 'Épargne', 'Carte de crédit', 'Marge de crédit', 'Comptant', 'Placement', 'Prêt'].map((x) => [x, x]) },
         { name: 'opening', label: 'Solde de départ ($, négatif pour une dette)', type: 'number', value: a.opening ?? 0, step: '0.01' },
       ],
       onSave(v) {
@@ -2142,6 +2377,10 @@ async function onAct(e) {
       break;
     }
     case 'tx-new': return forms.tx();
+    case 'money-add': return moneyAdd();
+    case 'bank-import':
+      if ($('#sheet').open) $('#sheet').close();
+      return $('#bankFile').click();
     case 'tx-edit': return forms.tx(byId(S.tx, v));
     case 'acc-new': return forms.acc();
     case 'acc-edit': return forms.acc(byId(S.accounts, v));
@@ -2399,6 +2638,11 @@ $('#restoreBtn').addEventListener('click', () => $('#importFile').click());
 
 // ---------- Démarrage ----------
 // Import des montres
+$('#bankFile').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length && S) bankFiles(files);
+});
 $('#watchFile').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
@@ -2488,7 +2732,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.4';
+const APP_VERSION = '4.5';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
