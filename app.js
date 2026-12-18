@@ -150,6 +150,11 @@ function normalize(d) {
   for (const k of Object.keys(b)) if (d[k] === undefined) d[k] = b[k];
   d.settings = { ...b.settings, ...d.settings };
   d.health ||= {};
+  // Compte Koho ajouté une seule fois (même identifiant sur tous les appareils, pour la synchro)
+  if (!d.settings.kohoAdded && Array.isArray(d.accounts)) {
+    if (!d.accounts.some((a) => a.id === 'koho' || /koho/i.test(a.name || ''))) d.accounts.push({ id: 'koho', name: 'Koho', kind: 'Chèque', opening: 0 });
+    d.settings.kohoAdded = true;
+  }
   return d;
 }
 
@@ -259,7 +264,7 @@ async function press(k) {
     lockMsg('Création du coffre…');
     SALT = crypto.getRandomValues(new Uint8Array(16));
     KEY = await deriveKey(pin, SALT);
-    S = blank();
+    S = normalize(blank());
     await flush();
     lockState.busy = false;
     return enter();
@@ -1959,14 +1964,15 @@ const BANK_HOW = `<details class="howto"><summary>Comment obtenir le fichier ?</
   <li>Ouvre <b>AccèsD dans Safari</b> (desjardins.com), pas dans l'app Desjardins.</li>
   <li><b>Rechercher des transactions</b> → <b>téléchargez la liste de transactions</b>.</li>
   <li>Choisis la période, coche <b>tous tes comptes et ta carte</b>, format <b>CSV</b> (ou OFX), puis <b>Télécharger</b>.</li>
-  <li>Reviens ici : <b>＋</b> → <b>Importer Desjardins</b> → dossier <b>Téléchargements</b>.</li></ol>
+  <li>Reviens ici : <b>＋</b> → <b>Importer un relevé</b> → dossier <b>Téléchargements</b>.</li>
+  <li>Pour <b>Koho</b> : dans l'app Koho, profil → Réglages → <b>Documents</b> → <b>Monthly statements</b>, choisis le mois et le format <b>CSV</b>. Koho ne fournit que les mois terminés.</li></ol>
   <small>Le fichier est lu sur ton téléphone seulement. Réimporter la même période n'ajoute aucun doublon.</small></details>`;
 function moneyAdd() {
   const last = S.settings.lastBankImport;
   info(
     'Ajouter',
     `<div class="addch">
-      <button type="button" class="addopt" data-act="bank-import"><span>${icon('bank', 22)}</span><b>Importer Desjardins</b><small>${last ? `Dernier import : ${shortDate(last)}` : 'Fichier CSV ou OFX d\'AccèsD'}</small></button>
+      <button type="button" class="addopt" data-act="bank-import"><span>${icon('bank', 22)}</span><b>Importer un relevé</b><small>${last ? `Dernier import : ${shortDate(last)}` : 'Fichier CSV ou OFX (Desjardins, Koho)'}</small></button>
       <button type="button" class="addopt" data-act="tx-new"><span>${icon('plus', 22)}</span><b>Transaction</b><small>Dépense, revenu ou virement</small></button>
     </div>${BANK_HOW}`,
   );
@@ -1979,22 +1985,52 @@ function bankName(a, all) {
   return twin && a.last ? `${base} ···${a.last}` : base;
 }
 function bankGuessAcc(a) {
+  if (/koho/i.test(`${a.label} ${a.key}`)) {
+    const k = S.accounts.find((x) => /koho/i.test(x.name));
+    if (k) return k.id;
+  }
   const same = S.accounts.filter((x) => x.kind === a.kind);
   const named = same.filter((x) => /desjardins|visa|caisse/i.test(x.name));
   const pick = named.length === 1 ? named[0] : same.length === 1 && /desjardins|visa|caisse/i.test(same[0].name) ? same[0] : null;
   // Même compte même s'il a déjà été importé dans l'autre format (CSV ↔ OFX)
   return pick ? pick.id : 'new';
 }
+// Lecture d'un fichier choisi (FileReader si le navigateur n'a pas Blob.arrayBuffer)
+const readBuf = (f) =>
+  typeof f.arrayBuffer === 'function'
+    ? f.arrayBuffer()
+    : new Promise((ok, ko) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result);
+        r.onerror = () => ko(r.error);
+        r.readAsArrayBuffer(f);
+      });
+// Pourquoi un fichier est refusé, d'après ce qu'il contient vraiment
+const BANK_WHY = {
+  vide: 'Le fichier est <b>vide</b> (0 octet). Sur iPhone, ça arrive quand le téléchargement n\'est pas allé au bout, ou que le fichier est encore dans iCloud. Télécharge-le de nouveau depuis AccèsD.',
+  pdf: 'C\'est un <b>relevé PDF</b>. Il faut l\'export des transactions en <b>CSV</b> ou <b>OFX</b>.',
+  image: 'C\'est une <b>image</b>. Il faut l\'export des transactions en <b>CSV</b> ou <b>OFX</b>.',
+  zip: 'C\'est un <b>fichier compressé</b> (.zip). Ouvre-le d\'abord dans Fichiers (un toucher le décompresse), puis choisis le fichier qui en sort.',
+  excel: 'C\'est un <b>fichier Excel</b>. Choisis plutôt le format <b>CSV</b> ou <b>OFX</b> au moment du téléchargement.',
+  html: 'C\'est une <b>page web</b>, pas le relevé : la banque a sans doute affiché une page (session expirée ou erreur) au lieu du fichier. Reconnecte-toi à AccèsD dans Safari et télécharge-le de nouveau.',
+  'ofx-vide': 'C\'est bien un fichier <b>OFX</b>, mais il ne contient <b>aucune opération</b> ni solde. Choisis une période plus longue au moment du téléchargement.',
+  'ofx-illisible': 'C\'est bien un fichier <b>OFX</b> avec des opérations, mais leur format n\'est pas encore pris en charge. Fais une capture de ce message et envoie-la à Claude.',
+  erreur: 'Le fichier n\'a pas pu être lu. Télécharge-le de nouveau.',
+  texte: 'Ce fichier ne ressemble pas à un export de transactions. Il faut le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (ou Koho).',
+};
 async function bankFiles(files) {
   hiddenAt = 0;
   toast('Lecture du fichier…');
   const byKey = new Map();
   const seenFiles = [];
+  const whyBad = [];
   let format = '';
   for (const f of files) {
     seenFiles.push(`${f.name || 'sans nom'} (${Math.max(1, Math.round(f.size / 1024))} Ko)`);
     try {
-      const r = BankImport.parse(await f.arrayBuffer(), f.name);
+      const buf = await readBuf(f);
+      const r = BankImport.parse(buf, f.name);
+      if (!r.accounts.length) whyBad.push(BankImport.sniff(buf));
       format ||= r.format;
       for (const a of r.accounts) {
         const o = byKey.get(a.key);
@@ -2005,13 +2041,16 @@ async function bankFiles(files) {
           if (a.balDate && (!o.balDate || a.balDate >= o.balDate)) (o.balance = a.balance), (o.balDate = a.balDate);
         }
       }
-    } catch {
-      /* fichier illisible : ignoré */
+    } catch (e) {
+      whyBad.push('erreur');
+      console.warn('Import bancaire', e);
     }
   }
   const accts = [...byKey.values()];
-  if (!accts.length)
-    return info('Fichier non reconnu', `<div class="note">Fichier choisi : <b>${h(seenFiles.join(', '))}</b><br>Il faut le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (pas un relevé PDF ni une capture d'écran).</div>${BANK_HOW}`);
+  if (!accts.length) {
+    const why = BANK_WHY[whyBad[0]] || BANK_WHY.texte;
+    return info('Fichier non reconnu', `<div class="note">Fichier choisi : <b>${h(seenFiles.join(', '))}</b><br>${why}</div>${BANK_HOW}`);
+  }
   const map = (S.settings.bankMap ||= {});
   const need = accts.filter((a) => !(map[a.key] && byId(S.accounts, map[a.key])));
   if (!need.length) {
@@ -2021,7 +2060,7 @@ async function bankFiles(files) {
     return bankReport(r);
   }
   sheet({
-    title: 'Importer Desjardins',
+    title: 'Importer un relevé',
     saveLabel: 'Importer',
     fields: need.map((a, i) => ({
       name: 'a' + i,
@@ -2973,7 +3012,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.7';
+const APP_VERSION = '4.8';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

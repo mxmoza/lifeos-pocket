@@ -8,6 +8,15 @@ const BankImport = (() => {
     if (typeof buf === 'string') return buf.replace(/^\uFEFF/, '');
     const u8 = new Uint8Array(buf);
     let t;
+    // UTF-16 (avec ou sans BOM) : beaucoup d'octets nuls
+    const nul = (start) => {
+      let n = 0;
+      for (let i = start; i < Math.min(u8.length, 400); i += 2) if (u8[i] === 0) n++;
+      return n;
+    };
+    const half = Math.min(u8.length, 400) / 2;
+    if ((u8[0] === 0xff && u8[1] === 0xfe) || (half > 4 && nul(1) > half * 0.6)) return new TextDecoder('utf-16le').decode(u8).replace(/^\uFEFF/, '');
+    if ((u8[0] === 0xfe && u8[1] === 0xff) || (half > 4 && nul(0) > half * 0.6)) return new TextDecoder('utf-16be').decode(u8).replace(/^\uFEFF/, '');
     try {
       t = new TextDecoder('utf-8', { fatal: true }).decode(u8);
     } catch {
@@ -181,20 +190,22 @@ const BankImport = (() => {
   }
 
   function parseOfx(text) {
+    // Valeur sur la même ligne ou la suivante, avec ou sans balise fermante, préfixe d'espace de noms toléré
     const tag = (s, t) => {
-      const m = s.match(new RegExp(`<${t}>([^<\\r\\n]*)`, 'i'));
+      const m = s.match(new RegExp(`<(?:\\w+:)?${t}>\\s*([^<\\r\\n]*)`, 'i'));
       return m ? m[1].trim() : '';
     };
     const out = [];
-    const blocks = text.split(/<(?:CC)?STMTRS>/i).slice(1);
+    let blocks = text.split(/<(?:\w+:)?(?:CC)?STMTRS>/i).slice(1);
+    if (!blocks.length && /<(?:\w+:)?STMTTRN>/i.test(text)) blocks = [text];
     for (const b of blocks) {
-      const isCC = /<CCACCTFROM>/i.test(b);
+      const isCC = /<(?:\w+:)?CCACCTFROM>/i.test(b);
       const acct = tag(b, 'ACCTID');
       const type = tag(b, 'ACCTTYPE');
       const kind = isCC ? 'Carte de crédit' : /CREDITLINE/i.test(type) ? 'Marge de crédit' : /SAVINGS/i.test(type) ? 'Épargne' : /CHECKING/i.test(type) ? 'Chèque' : djKind(acct.split(/[-\s]/).pop(), acct);
       const key = `ofx|${acct}`;
       const a = { key, kind, label: acct, last: acct.replace(/\D/g, '').slice(-3), txs: [], balance: null, balDate: null };
-      for (const s of b.split(/<STMTTRN>/i).slice(1)) {
+      for (const s of b.split(/<(?:\w+:)?STMTTRN>/i).slice(1)) {
         const amt = money(tag(s, 'TRNAMT'));
         const date = day(tag(s, 'DTPOSTED'));
         if (!amt || !date) continue;
@@ -203,7 +214,7 @@ const BankImport = (() => {
         const desc = nm && memo && !memo.toUpperCase().includes(nm.toUpperCase()) ? `${nm} – ${memo}` : memo.length > nm.length ? memo : nm;
         a.txs.push({ date, amt: Math.round(amt * 100) / 100, desc: desc.replace(/&amp;/g, '&'), id: `${key}|${tag(s, 'FITID') || `${date}|${amt}|${desc}`}` });
       }
-      const lb = b.split(/<LEDGERBAL>/i)[1];
+      const lb = b.split(/<(?:\w+:)?LEDGERBAL>/i)[1];
       if (lb) {
         const bal = money(tag(lb, 'BALAMT'));
         if (bal != null) (a.balance = bal), (a.balDate = day(tag(lb, 'DTASOF')) || null);
@@ -213,9 +224,26 @@ const BankImport = (() => {
     return out;
   }
 
+  // Ce que contient vraiment un fichier refusé (pour l'expliquer)
+  function sniff(buf) {
+    const u8 = new Uint8Array(typeof buf === 'string' ? new TextEncoder().encode(buf.slice(0, 64)) : buf.slice(0, 64));
+    const head = String.fromCharCode(...u8.slice(0, 16));
+    if (!u8.length) return 'vide';
+    if (head.startsWith('%PDF')) return 'pdf';
+    if (head.startsWith('PK')) return 'zip';
+    if (/^\x89PNG|^\xFF\xD8\xFF|^GIF8|ftypheic|ftypmif1/.test(head) || /ftyp/.test(String.fromCharCode(...u8.slice(4, 12)))) return 'image';
+    if (/^\xD0\xCF\x11\xE0/.test(head)) return 'excel';
+    const all = decode(buf);
+    const t = all.trim().slice(0, 600).toLowerCase();
+    if (/^<!doctype html|^<html|<head>|<body/.test(t)) return 'html';
+    if (/<(?:\w+:)?stmttrn>/i.test(all)) return 'ofx-illisible';
+    if (/ofxheader|<(?:\w+:)?ofx>|<(?:\w+:)?stmtrs>/i.test(all)) return 'ofx-vide';
+    return 'texte';
+  }
+
   function parse(buf, name = '') {
     const text = decode(buf);
-    if (/<OFX>|<STMTTRN>/i.test(text)) return { format: 'OFX', accounts: parseOfx(text) };
+    if (/<(?:\w+:)?OFX>|<(?:\w+:)?STMTTRN>|OFXHEADER\s*:/i.test(text)) return { format: 'OFX', accounts: parseOfx(text) };
     const rows = splitCsv(text);
     let accounts = parseDesjardins(rows);
     if (!accounts.length) accounts = parseHeader(rows, name);
@@ -264,6 +292,6 @@ const BankImport = (() => {
   const isTransfer = (desc) => /virement|transfert|transfer|paiement.*(visa|carte|master|marge)|visa desjardins|remboursement.*(carte|marge)|payment.*(thank|merci)|paiement.*merci|merci.*paiement|^paiement$|^payment$|paiement recu|retrait.*(epargne|ceti|celi)/i.test(strip(desc));
   const isCardPayment = (desc) => /visa|mastercard|carte de credit|paiement.*carte|payment.*thank|paiement recu|merci/i.test(strip(desc));
 
-  return { parse, merchant, guess, isTransfer, isCardPayment, money, day, debtKind };
+  return { parse, sniff, merchant, guess, isTransfer, isCardPayment, money, day, debtKind };
 })();
 if (typeof module !== 'undefined') module.exports = BankImport;
