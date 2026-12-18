@@ -377,7 +377,7 @@ function render() {
   // Garde les valeurs affichées avant le rendu pour les animer vers les nouvelles.
   const prev = {};
   document.querySelectorAll('[data-ak]').forEach((el) => (prev[el.dataset.ak] = el.style.getPropertyValue(el.dataset.ap)));
-  $('#view').innerHTML = ['accueil', 'objectifs', 'jour', 'reglages'].includes(tab) ? html : `<div class="cols">${html}</div>`;
+  $('#view').innerHTML = ['accueil', 'objectifs', 'jour', 'reglages'].includes(tab) || (tab === 'argent' && !mpage) ? html : `<div class="cols">${html}</div>`;
   if (panel && $('#sheet').open) $('#sheetForm').innerHTML = panelHTML(panel);
   document.querySelectorAll('[data-ak]').forEach((el) => {
     const prop = el.dataset.ap;
@@ -405,6 +405,7 @@ const tabIndex = (t) => (t === 'reglages' ? 99 : TABS.findIndex((x) => x[0] === 
 function go(t) {
   const run = () => {
     tab = t;
+    mpage = null;
     render();
     window.scrollTo(0, 0);
     const v = $('#view');
@@ -422,6 +423,7 @@ $('#nav').addEventListener('click', (e) => {
   const t = e.target.closest('button')?.dataset.tab;
   if (!t) return;
   if (t === '__lock') return showLock();
+  if (t === tab && t === 'argent' && mpage) return mgo(null);
   go(t);
 });
 $('#gear').addEventListener('click', () => go('reglages'));
@@ -621,7 +623,6 @@ function nutriScore(d) {
 function dayScore(d) {
   const e = S.journal[d] || {};
   const parts = [prayerCount(e) / 5, Math.min(1, (e.water || 0) / (S.settings.waterGoal || 2000)), e.trained ? 1 : 0];
-  if (S.habits.length) parts.push(habitsDone(e) / S.habits.length);
   parts.push(nutriScore(d));
   return Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 100);
 }
@@ -655,7 +656,6 @@ function viewAccueil() {
   const water = e.water || 0;
   const wp = Math.min(100, Math.round((water / goal) * 100));
   const pc = prayerCount(e);
-  const nH = S.habits.length;
   const sc = dayScore(t);
   const R = 42;
   const C = 2 * Math.PI * R;
@@ -675,7 +675,6 @@ function viewAccueil() {
         <li><i style="background:var(--c2)"></i>Eau<b>${wp} %</b></li>
         <li><i style="background:var(--c3)"></i>Sport<b>${sp || (e.trained ? '✓' : '—')}</b></li>
         <li><i style="background:var(--acc2)"></i>Nutrition<b>${S.meals[t]?.kcal ? fmtN(S.meals[t].kcal) + ' kcal' : '—'}</b></li>
-        ${nH ? `<li><i style="background:var(--c4)"></i>Habitudes<b>${habitsDone(e)}/${nH}</b></li>` : ''}
       </ul>
     </div>
     <div class="tile" data-act="go" data-v="jour" role="button" tabindex="0">
@@ -844,9 +843,6 @@ function viewJour() {
   const w0 = mondayOf(day);
   const week = Array.from({ length: 7 }, (_, i) => addDays(w0, i));
   const sel = week.indexOf(day);
-  const nH = S.habits.length;
-  const hd = habitsDone(e);
-  const soir = ['work', 'win', 'improve', 'note', 'food', 'screens'].filter((k) => e[k] != null && e[k] !== '' && e[k] !== false).length;
   return `
   <div class="wk">
     <button type="button" class="sq" data-act="day" data-v="-7" aria-label="Semaine précédente">${icon('left', 16)}</button>
@@ -870,7 +866,7 @@ function viewJour() {
       ).join('')}</div>
     </div>
 
-    <div class="tile tall watert" data-act="open" data-v="eau" role="button" tabindex="0">
+    <div class="tile watert" data-act="open" data-v="eau" role="button" tabindex="0">
       <div class="minig"><div class="fill" data-ak="jour-water" data-ap="height" style="height:${wp}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div></div>
       <span class="tl-h">Eau</span>
       <b class="tl-v">${fmtN(water / 1000)}<small> L</small></b>
@@ -890,38 +886,39 @@ function viewJour() {
       <div class="q5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= (e.sleepQ || 0) ? 'on' : ''}"></i>`).join('')}</div>
     </div>
 
-    ${nutriTile()}
-
-    <div class="tile" data-act="open" data-v="humeur" role="button" tabindex="0">
-      <span class="tl-h">Humeur</span>
-      <div class="tl-emo">${e.mood ? MOODS[e.mood - 1] : '<span class="ghost">🙂</span>'}</div>
-      <small class="tl-s">${e.mood ? MOOD_TXT[e.mood - 1] : 'Comment ça va ?'}</small>
-    </div>
-
     <div class="tile" data-act="open" data-v="coran" role="button" tabindex="0">
       <span class="tl-h">Coran</span>
       <b class="tl-v">${e.quran || 0}<small> min</small></b>
       <button type="button" class="plus" data-act="inc" data-f="quran" data-v="5" aria-label="Ajouter 5 minutes">+5</button>
     </div>
 
-    <div class="tile span2 habt">
-      <div class="tl-top"><span class="tl-h">Habitudes</span><b class="tl-n">${hd}/${nH}</b></div>
-      <div class="hbar"><i data-ak="hab" data-ap="width" style="width:${nH ? (hd / nH) * 100 : 0}%"></i></div>
-      ${nH ? `<div class="chips">${S.habits.map((x) => `<button type="button" class="chip ${(e.habits || []).includes(x.id) ? 'on' : ''}" data-act="habit" data-v="${x.id}">${h(x.name)}</button>`).join('')}</div>` : '<small class="tl-s">Ajoute tes habitudes dans Réglages.</small>'}
-    </div>
+    ${nutriTile()}
 
-    <div class="tile span2" data-act="open" data-v="priorite" role="button" tabindex="0">
-      <span class="tl-h">Priorité du jour</span>
-      <p class="tl-p">${e.priority ? h(e.priority) : '<span class="ghost">Touche pour l\'écrire</span>'}</p>
-    </div>
-
-    <div class="tile span2 soirt" data-act="open" data-v="soir" role="button" tabindex="0">
-      <div class="tl-top"><span class="tl-h">Bilan du soir</span><b class="tl-n">${soir}/6</b></div>
-      <p class="tl-p">${e.win ? '🏆 ' + h(e.win) : '<span class="ghost">Travail, réussite, note…</span>'}</p>
-    </div>
+    ${tasksTile()}
   </div>`;
 }
 
+// Tâches du jour : celles prévues ce jour-là ; aujourd'hui aussi celles en retard (et celles cochées aujourd'hui).
+function dayTasks(d) {
+  const t = today();
+  return S.tasks
+    .filter((x) => x.due === d || (d === t && x.due && x.due < t && (!x.done || x.doneOn === t)))
+    .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '').localeCompare(b.due || ''));
+}
+function tasksTile() {
+  const list = dayTasks(day);
+  const nd = list.filter((x) => x.done).length;
+  return `<div class="tile span2 taskt">
+      <div class="tl-top"><span class="tl-h">Tâches</span>${list.length ? `<b class="tl-n">${nd}/${list.length}</b>` : ''}</div>
+      ${list.length ? `<div class="tlist">${list
+        .map(
+          (x) => `<button type="button" class="trow jt ${x.done ? 'done' : ''}" data-act="task-tog" data-v="${x.id}" aria-pressed="${!!x.done}">
+          <span class="tcheck ${x.done ? 'on' : ''}">${CHECK_SVG}</span><span class="tl"><b>${h(x.title)}</b>${x.due && x.due < day ? `<small class="tag late">En retard</small>` : ''}</span></button>`,
+        )
+        .join('')}</div>` : ''}
+      <form class="jadd" data-form="jtask" autocomplete="off"><input name="t" type="text" placeholder="Ajouter une tâche" enterkeyhint="done" aria-label="Nouvelle tâche"><button type="submit" aria-label="Ajouter">${icon('plus', 18)}</button></form>
+    </div>`;
+}
 function nutriTile() {
   const m = S.meals[day] || {};
   const g = kcalGoal();
@@ -1040,27 +1037,41 @@ function balance(accId) {
   return b;
 }
 const monthKey = (iso) => iso.slice(0, 7);
-function viewArgent() {
+let mpage = null; // sous-page d'Argent ouverte, ou null pour l'écran principal
+const MPAGES = {
+  comptes: 'Comptes',
+  budgets: 'Budgets du mois',
+  depenses: 'Dépenses',
+  ou: "Où va l'argent",
+  recurrents: 'Paiements récurrents',
+  epargne: 'Épargne',
+  transactions: 'Transactions',
+};
+function mgo(p) {
+  const run = () => {
+    mpage = p;
+    render();
+    window.scrollTo(0, 0);
+    const v = $('#view');
+    v.classList.remove('enter');
+    void v.offsetWidth;
+    v.classList.add('enter');
+    countUp();
+  };
+  if (document.startViewTransition && !reduced()) {
+    document.documentElement.dataset.dir = p ? 'fwd' : 'back';
+    document.startViewTransition(run);
+  } else run();
+}
+function monthNums() {
   const m = monthKey(today());
-  setTitle('Argent');
-  const total = S.accounts.reduce((s, a) => s + balance(a.id), 0);
   const monthTx = S.tx.filter((t) => monthKey(t.date) === m);
   const spent = monthTx.filter((t) => t.type === 'depense').reduce((s, t) => s + Number(t.amount), 0);
   const earned = monthTx.filter((t) => t.type === 'revenu').reduce((s, t) => s + Number(t.amount), 0);
-  const cats = S.categories.filter((c) => c.kind === 'depense');
-  const recent = [...S.tx].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 30);
-  const due = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next));
-  return `
-  <div class="card mhero beam">
-    <span class="eyebrow">Solde total</span>
-    <div class="big ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</div>
-    <div class="mrow"><span class="pill g">+ ${fmt$(earned)}</span><span class="pill r">− ${fmt$(spent)}</span><span class="muted">ce mois</span></div>
-    <button type="button" class="btn" data-act="tx-new">${icon('plus', 16)} Transaction</button>
-  </div>
-  ${cardFlow()}
-  ${cardDonut()}
-
-  <div class="card">
+  return { monthTx, spent, earned };
+}
+function cardComptes() {
+  return `<div class="card">
     <h2>Comptes <button type="button" class="add" data-act="acc-new">＋</button></h2>
     ${S.accounts.length ? S.accounts
       .map((a) => {
@@ -1068,9 +1079,12 @@ function viewArgent() {
         return `<div class="row" data-act="acc-edit" data-v="${a.id}"><div class="l"><div>${h(a.name)}</div><div>${h(a.kind || '')}</div></div><div class="r ${b < 0 ? 'neg' : ''}">${fmt$(b)}</div></div>`;
       })
       .join('') : '<div class="empty">Crée ton premier compte avec son solde de départ.</div>'}
-  </div>
-
-  <div class="card">
+  </div>`;
+}
+function cardBudgets() {
+  const { monthTx } = monthNums();
+  const cats = S.categories.filter((c) => c.kind === 'depense');
+  return `<div class="card">
     <h2>Budgets du mois <button type="button" class="add" data-act="cat-new">＋</button></h2>
     ${cats.map((c) => {
       const s = monthTx.filter((t) => t.type === 'depense' && t.category === c.id).reduce((a, t) => a + Number(t.amount), 0);
@@ -1081,37 +1095,101 @@ function viewArgent() {
         ${b ? `<div class="bar ${s > b ? 'over' : ''}"><i style="width:${pct}%"></i></div>` : ''}
       </div>`;
     }).join('') || '<div class="empty">Aucune catégorie.</div>'}
-  </div>
-
-  <div class="card">
+  </div>`;
+}
+function cardRecurrents() {
+  const due = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next));
+  return `<div class="card">
     <h2>Paiements récurrents <button type="button" class="add" data-act="rec-new">＋</button></h2>
     ${due.length ? due.map((r) => {
       const late = r.next <= today();
       return `<div class="row"><div class="l" data-act="rec-edit" data-v="${r.id}"><div>${h(r.name)}</div><div>${shortDate(r.next)} · ${h(freqLabel[r.freq])}</div></div>
         <div class="r">${fmt$(r.amount)}</div>${late ? `<button type="button" class="add" data-act="rec-pay" data-v="${r.id}">Payer</button>` : ''}</div>`;
     }).join('') : '<div class="empty">Loyer, abonnements, assurances…</div>'}
-  </div>
-
-  <div class="card">
+  </div>`;
+}
+const savCur = (g) => (g.account ? balance(g.account) : Number(g.current) || 0);
+function cardEpargne() {
+  return `<div class="card">
     <h2>Épargne <button type="button" class="add" data-act="sav-new">＋</button></h2>
     ${S.savings.length ? S.savings.map((g) => {
-      const cur = g.account ? balance(g.account) : Number(g.current) || 0;
+      const cur = savCur(g);
       const pct = g.target ? Math.max(0, Math.min(100, (cur / g.target) * 100)) : 0;
       return `<div class="row" data-act="sav-edit" data-v="${g.id}" style="display:block">
         <div style="display:flex;justify-content:space-between"><span>${h(g.name)}</span><span class="muted">${fmt$(cur)} / ${fmt$(g.target)}</span></div>
         <div class="bar"><i style="width:${pct}%"></i></div></div>`;
     }).join('') : '<div class="empty">Fonds d\'urgence, voyage…</div>'}
-  </div>
-
-  <div class="card">
-    <h2>Dernières transactions</h2>
-    ${recent.length ? recent.map((t) => {
-      const cat = S.categories.find((c) => c.id === t.category);
-      const acc = S.accounts.find((a) => a.id === t.account);
-      const sign = t.type === 'depense' ? '−' : t.type === 'revenu' ? '+' : '⇄';
-      return `<div class="row" data-act="tx-edit" data-v="${t.id}"><div class="l"><div>${h(t.note || cat?.name || typeLabel[t.type])}</div><div>${shortDate(t.date)} · ${h(acc?.name || '?')}${cat && t.note ? ' · ' + h(cat.name) : ''}</div></div>
+  </div>`;
+}
+const recentTx = (n) => [...S.tx].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, n);
+function txRow(t) {
+  const cat = S.categories.find((c) => c.id === t.category);
+  const acc = S.accounts.find((a) => a.id === t.account);
+  const sign = t.type === 'depense' ? '−' : t.type === 'revenu' ? '+' : '⇄';
+  return `<div class="row" data-act="tx-edit" data-v="${t.id}"><div class="l"><div>${h(t.note || cat?.name || typeLabel[t.type])}</div><div>${shortDate(t.date)} · ${h(acc?.name || '?')}${cat && t.note ? ' · ' + h(cat.name) : ''}</div></div>
         <div class="r ${t.type === 'depense' ? 'neg' : t.type === 'revenu' ? 'pos' : ''}">${sign} ${fmt$(t.amount)}</div></div>`;
-    }).join('') : '<div class="empty">Aucune transaction.</div>'}
+}
+function cardTransactions() {
+  const recent = recentTx(60);
+  return `<div class="card">
+    <h2>Dernières transactions <button type="button" class="add" data-act="tx-new">＋</button></h2>
+    ${recent.length ? recent.map(txRow).join('') : '<div class="empty">Aucune transaction.</div>'}
+  </div>`;
+}
+function viewArgent() {
+  if (mpage && MPAGES[mpage]) {
+    setTitle(MPAGES[mpage]);
+    const body = {
+      comptes: cardComptes,
+      budgets: cardBudgets,
+      depenses: cardFlow,
+      ou: cardDonut,
+      recurrents: cardRecurrents,
+      epargne: cardEpargne,
+      transactions: cardTransactions,
+    }[mpage]();
+    return `<button type="button" class="mback" data-act="mback">${icon('left', 16)} Argent</button>${body}`;
+  }
+  mpage = null;
+  setTitle('Argent');
+  const t = today();
+  const total = totalBalance();
+  const { monthTx, spent, earned } = monthNums();
+  const cats = S.categories.filter((c) => c.kind === 'depense' && Number(c.budget));
+  const over = cats.filter((c) => monthTx.filter((x) => x.type === 'depense' && x.category === c.id).reduce((a, x) => a + Number(x.amount), 0) > Number(c.budget)).length;
+  const budTot = cats.reduce((a, c) => a + Number(c.budget), 0);
+  const budSpent = monthTx.filter((x) => x.type === 'depense' && cats.some((c) => c.id === x.category)).reduce((a, x) => a + Number(x.amount), 0);
+  const from30 = addDays(t, -29);
+  const by = new Map();
+  for (const x of S.tx) if (x.type === 'depense' && x.date >= from30 && x.date <= t) by.set(x.category || '', (by.get(x.category || '') || 0) + (Number(x.amount) || 0));
+  const top = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+  const next = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next))[0];
+  const savTot = S.savings.reduce((a, g) => a + savCur(g), 0);
+  const savTarget = S.savings.reduce((a, g) => a + (Number(g.target) || 0), 0);
+  const last = recentTx(2);
+  const week = sumTx('depense', addDays(t, -6), addDays(t, 1));
+  const tile = (p, main, sub = '', extra = '', cls = '') =>
+    `<div class="tile mt ${cls}" data-act="mpage" data-v="${p}" role="button" tabindex="0"><span class="mt-h">${MPAGES[p]}</span><span class="chev">${icon('right', 16)}</span>${main}${sub ? `<small class="tl-s">${sub}</small>` : ''}${extra}</div>`;
+  return `<div class="bento mhub">
+    <div class="tile span2 mtot beam" data-act="mpage" data-v="comptes" role="button" tabindex="0">
+      <span class="tl-h">Solde total</span>
+      <b class="tl-v ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</b>
+      <small class="tl-s">${S.accounts.length} compte${S.accounts.length > 1 ? 's' : ''}</small>
+      <button type="button" class="plus" data-act="tx-new" aria-label="Nouvelle transaction">${icon('plus', 18)}</button>
+    </div>
+    <div class="tile mnum" data-act="mpage" data-v="depenses" role="button" tabindex="0">
+      <span class="tl-h">Dépensé ce mois</span><b class="tl-m neg">− ${fmt$(spent)}</b>
+    </div>
+    <div class="tile mnum" data-act="mpage" data-v="depenses" role="button" tabindex="0">
+      <span class="tl-h">Gagné ce mois</span><b class="tl-m pos">+ ${fmt$(earned)}</b>
+    </div>
+    ${tile('comptes', `<b class="tl-m">${S.accounts.length || '–'}</b>`, S.accounts.length ? 'Voir les soldes' : 'Ajouter un compte')}
+    ${tile('budgets', `<b class="tl-m ${over ? 'neg' : ''}">${budTot ? `${fmt$(budSpent)}` : '–'}</b>`, budTot ? (over ? `${over} dépassé${over > 1 ? 's' : ''}` : `sur ${fmt$(budTot)}`) : 'Fixer un budget')}
+    ${tile('depenses', `<b class="tl-m">${fmt$(week)}</b>`, '7 derniers jours')}
+    ${tile('ou', `<b class="tl-m">${top ? h(catName(top[0])) : '–'}</b>`, top ? `${fmt$(top[1])} en 30 jours` : 'Aucune dépense')}
+    ${tile('recurrents', `<b class="tl-m">${next ? h(next.name) : '–'}</b>`, next ? `${fmt$(next.amount)} · ${shortDate(next.next)}` : 'Loyer, abonnements…', next && next.next < t ? '<span class="pill r">En retard</span>' : '')}
+    ${tile('epargne', `<b class="tl-m">${S.savings.length ? fmt$(savTot) : '–'}</b>`, S.savings.length && savTarget ? `sur ${fmt$(savTarget)}` : "Fonds d'urgence, voyage…")}
+    ${tile('transactions', last.length ? `<div class="mtx">${last.map(txRow).join('')}</div>` : '<small class="tl-s">Aucune transaction.</small>', '', '', 'span2')}
   </div>`;
 }
 const typeLabel = { depense: 'Dépense', revenu: 'Revenu', transfert: 'Transfert' };
@@ -1749,6 +1827,10 @@ async function onAct(e) {
       return render();
     case 'go':
       return go(v);
+    case 'mpage':
+      return mgo(v);
+    case 'mback':
+      return mgo(null);
     case 'flow-mode':
       flowMode = v;
       flowSel = null;
@@ -1858,6 +1940,7 @@ async function onAct(e) {
     case 'task-tog': {
       const t = byId(S.tasks, v);
       t.done = !t.done;
+      t.doneOn = t.done ? today() : null;
       break;
     }
     case 'show-done':
@@ -1922,6 +2005,17 @@ function onChange(e) {
 $('#view').addEventListener('change', onChange);
 $('#sheetForm').addEventListener('change', onChange);
 $('#view').addEventListener('submit', (e) => {
+  if (e.target.dataset.form === 'jtask') {
+    e.preventDefault();
+    const inp = e.target.elements.t;
+    const title = inp.value.trim();
+    if (!title) return inp.focus();
+    S.tasks.push({ id: uid(), title, due: day, done: false, goal: '', project: '' });
+    save();
+    render();
+    $('#view .jadd input')?.focus();
+    return;
+  }
   if (e.target.dataset.form === 'task') {
     e.preventDefault();
     const title = e.target.t.value.trim();

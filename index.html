@@ -246,6 +246,34 @@ main{padding:2px 14px calc(110px + var(--safe-bottom))}
 .nutt .hbar i{background:linear-gradient(90deg,var(--acc2),var(--acc))}
 .hbar i.over{background:var(--orange)}
 .nutt .plus{min-width:52px}
+/* Journal : tâches du jour */
+.taskt{cursor:default;min-height:0}
+.taskt:active{transform:none}
+.taskt .tlist{margin-top:2px}
+.trow.jt{width:100%;background:none;border:0;border-top:1px solid var(--line);color:inherit;font:inherit;text-align:left;padding:11px 0}
+.taskt .tlist>.trow.jt:first-child{border-top:0}
+.trow.jt .tl{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.trow.jt .tl b{font-weight:550;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.jadd{display:flex;gap:6px;margin-top:8px;align-items:center}
+.jadd input{flex:1;min-width:0;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:12px;padding:10px 12px;font-size:16px;outline:none}
+.jadd input:focus{border-color:var(--acc)}
+.jadd button{width:42px;height:42px;border-radius:12px;border:0;background:var(--grad);color:var(--on-acc);display:grid;place-items:center;flex:none}
+/* Argent : écran en tuiles */
+.mhub .mt{min-height:104px}
+.mt-h{font-size:15px;font-weight:650;color:var(--ink);padding-right:22px;line-height:1.2}
+.mt .chev{position:absolute;right:12px;top:14px;color:var(--dim);line-height:0}
+.mt .tl-m{margin-top:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt .pill{margin-top:4px}
+.mnum{min-height:84px}
+.mnum .tl-m{font:700 19px var(--num);margin-top:auto}
+.tl-m.neg{color:var(--red)}
+.tl-m.pos{color:var(--green)}
+.mtot .tl-v{font-size:34px}
+.mtx{margin-top:6px}
+.mtx .row{padding:8px 0}
+.mtx .row:first-child{border-top:0}
+.mback{display:flex;width:max-content;column-span:all;align-items:center;gap:4px;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:999px;padding:7px 14px 7px 10px;font-size:14px;font-weight:600;margin:2px 0 12px}
+
 .quickk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
 .quickk button{border:1px solid rgba(var(--acc-rgb),.4);background:rgba(var(--acc-rgb),.12);color:var(--ink);border-radius:12px;padding:10px 0;font:650 14px var(--num)}
 .macs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
