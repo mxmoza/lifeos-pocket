@@ -128,15 +128,17 @@ function blank() {
     weights: [],
     workouts: [],
     meals: {},
+    health: {},
     goals: [],
     tasks: [],
-    settings: { heightCm: null, waterGoal: 2000 },
+    settings: { heightCm: null, waterGoal: 2000, kcalGoal: 2200 },
   };
 }
 function normalize(d) {
   const b = blank();
   for (const k of Object.keys(b)) if (d[k] === undefined) d[k] = b[k];
   d.settings = { ...b.settings, ...d.settings };
+  d.health ||= {};
   return d;
 }
 
@@ -606,10 +608,21 @@ function cardDonut() {
   </section>`;
 }
 
+// ----- Nutrition -----
+const MEAL = (d = day) => (S.meals[d] ||= {});
+const kcalGoal = () => Number(S.settings.kcalGoal) || 2200;
+// 1 quand on est à ±10 % de l'objectif, puis baisse doucement.
+function nutriScore(d) {
+  const k = Number(S.meals[d]?.kcal) || 0;
+  if (!k) return 0;
+  const g = kcalGoal();
+  return Math.max(0, Math.min(1, 1 - (Math.abs(k - g) / g - 0.1) * 2));
+}
 function dayScore(d) {
   const e = S.journal[d] || {};
   const parts = [prayerCount(e) / 5, Math.min(1, (e.water || 0) / (S.settings.waterGoal || 2000)), e.trained ? 1 : 0];
   if (S.habits.length) parts.push(habitsDone(e) / S.habits.length);
+  parts.push(nutriScore(d));
   return Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 100);
 }
 function calMini() {
@@ -661,6 +674,7 @@ function viewAccueil() {
         <li><i style="background:var(--c1)"></i>Prières<b>${pc}/5</b></li>
         <li><i style="background:var(--c2)"></i>Eau<b>${wp} %</b></li>
         <li><i style="background:var(--c3)"></i>Sport<b>${sp || (e.trained ? '✓' : '—')}</b></li>
+        <li><i style="background:var(--acc2)"></i>Nutrition<b>${S.meals[t]?.kcal ? fmtN(S.meals[t].kcal) + ' kcal' : '—'}</b></li>
         ${nH ? `<li><i style="background:var(--c4)"></i>Habitudes<b>${habitsDone(e)}/${nH}</b></li>` : ''}
       </ul>
     </div>
@@ -876,6 +890,8 @@ function viewJour() {
       <div class="q5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= (e.sleepQ || 0) ? 'on' : ''}"></i>`).join('')}</div>
     </div>
 
+    ${nutriTile()}
+
     <div class="tile" data-act="open" data-v="humeur" role="button" tabindex="0">
       <span class="tl-h">Humeur</span>
       <div class="tl-emo">${e.mood ? MOODS[e.mood - 1] : '<span class="ghost">🙂</span>'}</div>
@@ -906,6 +922,20 @@ function viewJour() {
   </div>`;
 }
 
+function nutriTile() {
+  const m = S.meals[day] || {};
+  const g = kcalGoal();
+  const k = Number(m.kcal) || 0;
+  const pct = Math.min(100, (k / g) * 100);
+  const mac = [['P', m.protein], ['G', m.carbs], ['L', m.fat]].filter((x) => x[1] != null);
+  return `<div class="tile span2 nutt" data-act="open" data-v="nutrition" role="button" tabindex="0">
+      <div class="tl-top"><span class="tl-h">Nutrition</span>${m.src === 'sante' ? '<span class="pill n">MyFitnessPal</span>' : ''}</div>
+      <b class="tl-v">${k ? fmtN(k) : '–'}<small> / ${fmtN(g)} kcal</small></b>
+      <div class="hbar"><i class="${k > g * 1.1 ? 'over' : ''}" data-ak="kcal" data-ap="width" style="width:${pct}%"></i></div>
+      <small class="tl-s">${mac.length ? mac.map(([l, v]) => `${l} ${fmtN(v)} g`).join(' · ') : k ? `Reste ${fmtN(Math.max(0, g - k))} kcal` : "Qu'as-tu mangé ?"}</small>
+      <button type="button" class="plus" data-act="kcal" data-v="250" aria-label="Ajouter 250 kcal">+250</button>
+    </div>`;
+}
 function panelHTML(p) {
   const e = J();
   const head = (t) => `<div class="ph"><h3>${t}</h3><button type="button" class="sq" data-sheet="cancel" aria-label="Fermer">${icon('close', 16)}</button></div>`;
@@ -923,6 +953,17 @@ function panelHTML(p) {
   if (p === 'sommeil') return head('Sommeil') + stepper('sleep', e.sleep, 0.5, 'h') + `<div class="plabel">Qualité</div>${seg('sleepQ', e.sleepQ)}`;
   if (p === 'humeur')
     return head('Humeur') + `<div class="moods">${MOODS.map((m, i) => `<button type="button" data-act="seg" data-f="mood" data-v="${i + 1}" class="${e.mood === i + 1 ? 'on' : ''}"><span>${m}</span><small>${MOOD_TXT[i]}</small></button>`).join('')}</div>`;
+  if (p === 'nutrition') {
+    const m = S.meals[day] || {};
+    const mi = (k, l) => `<label class="mac"><small>${l}</small><input type="number" inputmode="numeric" data-meal="${k}" value="${m[k] ?? ''}" placeholder="–"></label>`;
+    return (
+      head('Nutrition') +
+      `<div class="stepper"><button type="button" data-act="kcal" data-v="-100" aria-label="Moins 100">−</button><b>${m.kcal ? fmtN(m.kcal) : '–'}<small> kcal</small></b><button type="button" data-act="kcal" data-v="100" aria-label="Plus 100">+</button></div>
+      <div class="quickk">${[250, 500, 800].map((v) => `<button type="button" data-act="kcal" data-v="${v}">+${v}</button>`).join('')}</div>
+      <div class="plabel">Macros (g)</div><div class="macs">${mi('protein', 'Protéines')}${mi('carbs', 'Glucides')}${mi('fat', 'Lipides')}</div>
+      <button type="button" class="btn light syncb" data-act="health-sync">${icon('spark', 16)} Prendre dans MyFitnessPal</button>`
+    );
+  }
   if (p === 'coran') return head('Coran') + stepper('quran', e.quran || 0, 5, 'min');
   if (p === 'priorite') return head('Priorité du jour') + `<input class="bigin" type="text" data-j="priority" value="${h(e.priority)}" placeholder="La chose la plus importante" autocomplete="off">`;
   if (p === 'soir')
@@ -968,7 +1009,13 @@ function closeSheet() {
   if (reduced()) return d.close();
   d.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(48px)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(.4,0,1,1)' }).onfinish = () => d.close();
 }
+let panelDirty = false;
 $('#sheet').addEventListener('close', () => {
+  if (panelDirty) {
+    panelDirty = false;
+    panel = null;
+    render();
+  }
   panel = null;
   $('#sheet').classList.remove('panel');
 });
@@ -1095,6 +1142,88 @@ function lineChart(points) {
   </svg>
   <div style="display:flex;justify-content:space-between" class="muted"><small>${shortDate(points[0].date)}</small><small>${y1 - 0.5 > y0 + 0.5 ? `${(y0 + 0.5).toFixed(1)}–${(y1 - 0.5).toFixed(1)} kg` : ''}</small><small>${shortDate(last.date)}</small></div>`;
 }
+// ----- Apple Santé (MyFitnessPal, Garmin, COROS) -----
+function healthCard() {
+  const t = today();
+  const hd = S.health[t];
+  const hr = hd?.hr;
+  const hi = hr ? Math.max(...hr.max.filter((x) => x != null), 1) : 1;
+  const lo = hr ? Math.max(30, Math.min(...hr.avg.filter((x) => x != null)) - 15) : 40;
+  const peak = hr ? hr.max.indexOf(hr.hi) : -1;
+  const imported = S.workouts.filter((x) => x.ext).length;
+  const stat = (v, l) => `<div class="stat"><b>${v ?? '–'}</b><span>${l}</span></div>`;
+  return `<div class="card hcard">
+    <div class="ch"><h2>Cœur & activité</h2><button type="button" class="add" data-act="health-sync">${icon('spark', 14)} Synchroniser</button></div>
+    ${
+      hr
+        ? `<div class="hrc">${hr.avg
+            .map((v, i) => `<span title="${i} h : ${v ?? '–'} bpm"><i style="height:${v ? Math.max(4, ((v - lo) / (hi - lo)) * 100) : 0}%" class="${i === peak ? 'pk' : ''}"></i>${hr.max[i] && hr.max[i] > (v || 0) + 4 ? `<em style="bottom:${((hr.max[i] - lo) / (hi - lo)) * 100}%"></em>` : ''}</span>`)
+            .join('')}</div>
+      <div class="hrx"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>23 h</span></div>
+      <p class="hrnote">${peak >= 0 ? `Pic à <b>${hr.hi} bpm</b> vers ${peak} h` : ''}</p>`
+        : `<div class="estate"><i>❤️</i><b>Pas encore de données aujourd'hui</b><small>Garmin, COROS et MyFitnessPal passent par Apple Santé.</small></div>`
+    }
+    <div class="stats s4">${stat(hd?.rest, 'repos')}${stat(hr?.mean, 'moyenne')}${stat(hr?.hi, 'max')}${stat(hd?.steps != null ? fmtN(hd.steps) : null, 'pas')}</div>
+    <div class="hmeta">${hd?.active != null ? `${fmtN(hd.active)} kcal actives · ` : ''}${hd ? `synchro à ${new Date(hd.at).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+    <details class="how"><summary>Configurer (une seule fois)</summary>
+      <ol class="steps">
+        <li><b>Brancher les apps sur Santé</b> : MyFitnessPal (Plus → Applis et appareils → Santé), Garmin Connect (Plus → Réglages → Applications connectées → Apple Santé) ou COROS (Profil → Réglages → Applis tierces → Apple Santé). Autorise tout.</li>
+        <li><b>Créer le raccourci</b> « LIFE OS Santé » dans l'app Raccourcis — suis le guide de LIFE OS.</li>
+        <li>Ensuite, chaque soir : lance le raccourci, puis ici <b>Synchroniser</b> → <b>Coller</b>.</li>
+      </ol>
+      <button type="button" class="linkbtn" data-act="health-paste">Coller le texte à la main</button>
+    </details>
+    <div class="hmeta">Séances détaillées (fichier .fit) : <button type="button" class="linkbtn" data-act="watch-import">Importer</button>${imported ? ` · ${imported} importée${imported > 1 ? 's' : ''}` : ''}</div>
+  </div>`;
+}
+async function syncHealth() {
+  let txt = '';
+  try {
+    txt = await navigator.clipboard.readText();
+  } catch {
+    txt = '';
+  }
+  const r = HealthSync.parse(txt);
+  if (!r) {
+    toast('Lance d\'abord le raccourci « LIFE OS Santé »');
+    return pasteHealth();
+  }
+  applyHealth(r);
+  save();
+  render();
+}
+function applyHealth(r) {
+  const d = r.date || today();
+  const prev = S.health[d] || {};
+  S.health[d] = { at: new Date().toISOString(), steps: r.pas ?? prev.steps ?? null, active: r.actif ?? prev.active ?? null, rest: r.repos ?? prev.rest ?? null, hr: r.hr || prev.hr || null };
+  const parts = [];
+  if (r.kcal || r.prot != null || r.gluc != null || r.lip != null) {
+    const m = (S.meals[d] ||= {});
+    if (r.kcal) Object.assign(m, { kcal: r.kcal, src: 'sante' });
+    if (r.prot != null) m.protein = r.prot;
+    if (r.gluc != null) m.carbs = r.gluc;
+    if (r.lip != null) m.fat = r.lip;
+    if (r.kcal) parts.push(`${fmtN(r.kcal)} kcal mangées`);
+  }
+  if (r.hr) parts.push(`cœur ${r.hr.mean} bpm`);
+  if (r.pas != null) parts.push(`${fmtN(r.pas)} pas`);
+  toast(parts.length ? `Synchro ✓ ${parts.join(' · ')}` : 'Synchro ✓');
+}
+function pasteHealth() {
+  sheet({
+    title: 'Coller les données Santé',
+    fields: [{ name: 't', label: 'Texte copié par le raccourci', type: 'textarea', value: '' }],
+    saveLabel: 'Importer',
+    onSave(v) {
+      const r = HealthSync.parse(v.t);
+      if (!r) {
+        toast('Aucune donnée LIFE OS trouvée');
+        return false;
+      }
+      applyHealth(r);
+    },
+  });
+}
 function viewSante() {
   setTitle('Santé');
   const w = [...S.weights].sort((a, b) => a.date.localeCompare(b.date));
@@ -1105,17 +1234,9 @@ function viewSante() {
   const wk = [...S.workouts].sort((a, b) => b.date.localeCompare(a.date));
   const weekAgo = addDays(today(), -6);
   const thisWeek = wk.filter((x) => x.date >= weekAgo);
-  const meal = S.meals[today()] || {};
   const imported = S.workouts.filter((x) => x.ext).length;
   return `
-  <div class="card watchc">
-    <div class="ch"><h2>Ta montre</h2><button type="button" class="add" data-act="watch-import">Importer</button></div>
-    <small class="tl-s">${imported ? `${imported} activité${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}` : 'COROS · Garmin'}</small>
-    <details class="how"><summary>Comment ?</summary><ol class="steps">
-      <li><b>COROS</b> : ouvre une activité → partager → .fit.</li>
-      <li><b>Garmin</b> : connect.garmin.com → activité → ⚙ → Exporter le fichier d'origine.</li>
-      <li>Tout l'historique Garmin : Compte → Gestion des données → Exporter.</li></ol></details>
-  </div>
+  ${healthCard()}
 
   <div class="card">
     <h2>Poids <button type="button" class="add" data-act="w-new">＋ Pesée</button></h2>
@@ -1139,16 +1260,6 @@ function viewSante() {
       const ic = SPORTS.find((s) => s[0] === (KIND_TO_SPORT[x.kind] || 'autre'))?.[2] || '✨';
       return `<div class="row" data-act="wo-edit" data-v="${x.id}"><span class="wic">${ic}</span><div class="l"><div>${h(x.kind)}${x.ext ? ' <span class="tag">montre</span>' : ''}</div><div>${shortDate(x.date)}${x.minutes ? ' · ' + x.minutes + ' min' : ''}${x.km ? ' · ' + fmtN(x.km) + ' km' : ''}${x.hr ? ' · ' + x.hr + ' bpm' : ''}${x.kcal ? ' · ' + x.kcal + ' kcal' : ''}${vol ? ' · ' + Math.round(vol) + ' kg soulevés' : ''}</div></div><div class="r muted">›</div></div>`;
     }).join('') || '<div class="empty">Aucune séance.</div>'}
-  </div>
-
-  <div class="card">
-    <h2>Nutrition (aujourd'hui) <button type="button" class="add" data-act="meal-edit">Modifier</button></h2>
-    <div class="stats">
-      <div class="stat"><b>${meal.kcal ?? '–'}</b><span>kcal</span></div>
-      <div class="stat"><b>${meal.protein ?? '–'}</b><span>protéines (g)</span></div>
-      <div class="stat"><b>${(S.journal[today()]?.water) || 0}</b><span>eau (ml)</span></div>
-    </div>
-    ${meal.note ? `<div class="muted" style="margin-top:8px">${h(meal.note)}</div>` : ''}
   </div>`;
 }
 
@@ -1270,6 +1381,7 @@ function viewReglages() {
   <div class="card list">
     <div class="field"><label>Taille (cm)</label><input type="number" inputmode="decimal" data-set="heightCm" value="${S.settings.heightCm ?? ''}"></div>
     <div class="field"><label>Eau par jour (ml)</label><input type="number" inputmode="numeric" data-set="waterGoal" value="${S.settings.waterGoal ?? ''}"></div>
+    <div class="field"><label>Calories par jour</label><input type="number" inputmode="numeric" data-set="kcalGoal" value="${S.settings.kcalGoal ?? ''}"></div>
   </div>
   <div class="slabel">Habitudes</div>
   <div class="card list">
@@ -1699,6 +1811,16 @@ async function onAct(e) {
       e0.trained = e0.sports.length > 0;
       break;
     }
+    case 'kcal': {
+      const m = MEAL();
+      m.kcal = Math.max(0, (Number(m.kcal) || 0) + Number(v)) || null;
+      m.src = 'manuel';
+      break;
+    }
+    case 'health-sync':
+      return syncHealth();
+    case 'health-paste':
+      return pasteHealth();
     case 'habit': {
       const s = new Set(e0.habits || []);
       s.has(v) ? s.delete(v) : s.add(v);
@@ -1774,6 +1896,13 @@ function onChange(e) {
     J()[f] = el.type === 'number' ? num(el.value) : el.value;
     save();
     if (['work', 'food'].includes(f)) render();
+  }
+  if (el.dataset.meal) {
+    const m = MEAL();
+    m[el.dataset.meal] = num(el.value);
+    if (el.dataset.meal === 'kcal') m.src = 'manuel';
+    save();
+    panelDirty = true;
   }
   if (el.dataset.set) {
     S.settings[el.dataset.set] = num(el.value);
@@ -1975,7 +2104,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

@@ -243,6 +243,29 @@ main{padding:2px 14px calc(110px + var(--safe-bottom))}
 .hbar i{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,var(--c4),var(--acc));transition:width .8s var(--ease)}
 .soirt,.jb>.span2:not(.prt):not(.habt){min-height:0}
 
+.nutt .hbar i{background:linear-gradient(90deg,var(--acc2),var(--acc))}
+.hbar i.over{background:var(--orange)}
+.nutt .plus{min-width:52px}
+.quickk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.quickk button{border:1px solid rgba(var(--acc-rgb),.4);background:rgba(var(--acc-rgb),.12);color:var(--ink);border-radius:12px;padding:10px 0;font:650 14px var(--num)}
+.macs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.mac{display:flex;flex-direction:column;gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:8px 10px}
+.mac small{font-size:11px;color:var(--muted);font-weight:600}
+.mac input{border:0;background:none;outline:none;width:100%;font:700 18px var(--num);color:var(--ink);padding:0}
+.syncb{margin-top:16px;display:flex;align-items:center;justify-content:center;gap:6px}
+.hrc{display:flex;align-items:flex-end;gap:3px;height:120px;margin:6px 0 4px;padding-top:8px}
+.hrc span{flex:1;height:100%;position:relative;display:flex;align-items:flex-end;border-radius:4px;background:linear-gradient(180deg,transparent,var(--card2))}
+.hrc i{display:block;width:100%;border-radius:4px;background:linear-gradient(180deg,#F26D6D,color-mix(in srgb,#F26D6D 35%,var(--card2)));transform-origin:bottom}
+.hrc i.pk{background:linear-gradient(180deg,#FF5A5A,#F26D6D);box-shadow:0 0 14px rgba(242,109,109,.6)}
+.hrc em{position:absolute;left:15%;right:15%;height:3px;border-radius:2px;background:#F26D6D;opacity:.7}
+.enter .hrc i{animation:rise .8s var(--ease) both}
+.hrx{display:flex;justify-content:space-between;font-size:10.5px;color:var(--dim)}
+.hrnote{margin:6px 0 10px;font-size:13px;color:var(--muted)}
+.hrnote b{color:var(--ink)}
+.stats.s4{grid-template-columns:repeat(4,1fr)}
+.hmeta{font-size:12px;color:var(--muted);margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.card .linkbtn{margin:0;padding:6px 12px;font-size:12.5px}
+.how .linkbtn{margin:0 0 12px}
 /* Fenêtre d'édition (née de la tuile) */
 dialog{border:1px solid var(--line2);padding:0;margin:auto auto 0;width:100%;max-width:560px;border-radius:28px 28px 0 0;background:var(--card);color:var(--ink);box-shadow:0 -20px 60px -20px rgba(0,0,0,.6);transform-origin:top left}
 dialog::backdrop{background:rgba(0,0,0,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
@@ -363,7 +386,7 @@ select.mini-sel{border:1px solid var(--line);background:var(--card2);color:var(-
 .btn.light{background:var(--card2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
 .btn.danger{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red);box-shadow:none}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
-.add{border:1px solid var(--line);background:var(--card2);color:var(--ink);font-weight:600;border-radius:11px;padding:6px 12px;font-size:13px}
+.add{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-weight:600;border-radius:11px;padding:6px 12px;font-size:13px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:center}
 .stat b{display:block;font:700 19px var(--num)}
@@ -548,6 +571,7 @@ html[data-dir=back]::view-transition-new(root){animation-name:vt-in-b}
 <input type="file" id="importFile" accept="application/json,.json,.lifeos" class="hidden">
 <input type="file" id="watchFile" multiple class="hidden">
 <script src="watch.js"></script>
+<script src="health.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
