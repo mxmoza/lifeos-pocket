@@ -200,7 +200,19 @@ function fail(msg) {
   lockState.entry = '';
   lockMsg(msg);
 }
-$('#pad').addEventListener('click', (e) => press(e.target.closest('button')?.dataset.k));
+// Le chiffre compte dès que le doigt touche l'écran (pointerdown) : même en tapant vite,
+// avec deux doigts qui se chevauchent, aucun toucher n'est perdu.
+$('#pad').addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  e.preventDefault();
+  b.classList.remove('hit');
+  void b.offsetWidth;
+  b.classList.add('hit');
+  press(b.dataset.k);
+});
+// Clavier (Entrée / espace sur un bouton) : le clic sans pointeur a detail = 0.
+$('#pad').addEventListener('click', (e) => e.detail === 0 && press(e.target.closest('button')?.dataset.k));
 document.addEventListener('keydown', (e) => {
   if ($('#lock').classList.contains('hidden') || e.metaKey || e.ctrlKey || e.altKey) return;
   if (/^[0-9]$/.test(e.key)) press(e.key);
@@ -260,7 +272,90 @@ async function press(k) {
   }
 }
 
+// ----- Argent masqué : Face ID (clé d'accès de l'appareil) ou code -----
+let moneyOpen = false;
+let uvpa = false;
+const blurMoney = () => S?.settings.moneyBlur !== false;
+function setMoney(open) {
+  moneyOpen = open;
+  document.documentElement.classList.toggle('money-open', open || !blurMoney());
+}
+const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
+const b64e = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64d = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function verifyUser() {
+  const id = S.settings.passkey;
+  if (window.PublicKeyCredential && id) {
+    try {
+      const r = await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id: b64d(id) }], userVerification: 'required', timeout: 60000 } });
+      // Octet 32 des données de l'authentificateur : bit 0x04 = utilisateur vérifié (Face ID).
+      if (new Uint8Array(r.response.authenticatorData)[32] & 0x04) return true;
+    } catch {
+      // annulé ou indisponible : on passe au code
+    }
+    return askPin();
+  }
+  if (uvpa) {
+    try {
+      const c = await navigator.credentials.create({
+        publicKey: {
+          rp: { name: 'LIFE OS' },
+          user: { id: rnd(16), name: 'LIFE OS', displayName: 'LIFE OS' },
+          challenge: rnd(32),
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+          timeout: 60000,
+        },
+      });
+      S.settings.passkey = b64e(c.rawId);
+      save();
+      toast('Face ID activé pour l\'argent');
+      return true;
+    } catch {
+      return askPin();
+    }
+  }
+  return askPin();
+}
+function askPin() {
+  return new Promise((resolve) => {
+    let ok = false;
+    sheet({
+      title: 'Afficher l\'argent',
+      fields: [{ name: 'pin', label: 'Ton code', type: 'password' }],
+      saveLabel: 'Afficher',
+      onSave(v) {
+        kvGet('vault')
+          .then((vault) => open(vault, String(v.pin || '')))
+          .then(() => {
+            ok = true;
+            resolve(true);
+            $('#sheet').close();
+          })
+          .catch(() => toast('Code incorrect'));
+        return false;
+      },
+    });
+    const inp = $('#f_pin');
+    inp.setAttribute('inputmode', 'numeric');
+    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('maxlength', String(PIN_LEN));
+    inp.focus();
+    $('#sheet').addEventListener('close', () => !ok && resolve(false), { once: true });
+  });
+}
+async function openMoney() {
+  if (!(await verifyUser())) return;
+  setMoney(true);
+  render();
+  countUp();
+}
+
 function enter() {
+  setMoney(false);
+  if (window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable)
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((x) => (uvpa = x), () => {});
+  rollTasks();
   $('#lock').classList.add('hidden');
   $('#app').classList.remove('hidden');
   day = today();
@@ -275,6 +370,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hiddenAt = Date.now();
     flush();
+    // L'argent se re-floute dès que l'app passe en arrière-plan.
+    if (S && moneyOpen) setMoney(false), tab === 'argent' && render();
   } else if (S && hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_MS) {
     showLock();
   }
@@ -370,6 +467,7 @@ window.addEventListener('resize', () => S && markNav());
 
 function render() {
   if (!S) return;
+  rollTasks();
   if (!navBuilt) buildNav();
   const views = { accueil: viewAccueil, jour: viewJour, argent: viewArgent, sante: viewSante, objectifs: viewObjectifs, reglages: viewReglages };
   const y = window.scrollY;
@@ -377,7 +475,11 @@ function render() {
   // Garde les valeurs affichées avant le rendu pour les animer vers les nouvelles.
   const prev = {};
   document.querySelectorAll('[data-ak]').forEach((el) => (prev[el.dataset.ak] = el.style.getPropertyValue(el.dataset.ap)));
-  $('#view').innerHTML = ['accueil', 'objectifs', 'jour', 'reglages'].includes(tab) || (tab === 'argent' && !mpage) ? html : `<div class="cols">${html}</div>`;
+  const body = ['accueil', 'objectifs', 'jour', 'reglages'].includes(tab) || (tab === 'argent' && !mpage) ? html : `<div class="cols">${html}</div>`;
+  $('#view').innerHTML =
+    tab === 'argent' && !moneyOpen && blurMoney()
+      ? `<div class="vault" aria-hidden="true">${body}</div><button type="button" class="vault-btn" data-act="money-open">${icon('lock', 18)} Afficher</button>`
+      : body;
   if (panel && $('#sheet').open) $('#sheetForm').innerHTML = panelHTML(panel);
   document.querySelectorAll('[data-ak]').forEach((el) => {
     const prop = el.dataset.ap;
@@ -612,7 +714,21 @@ function cardDonut() {
 
 // ----- Nutrition -----
 const MEAL = (d = day) => (S.meals[d] ||= {});
-const kcalGoal = () => Number(S.settings.kcalGoal) || 2200;
+// Besoin du jour (Mifflin-St Jeor × activité) + objectif, arrondi à 50 kcal.
+const ACTIVITY = [['1.2', 'Peu actif'], ['1.375', 'Léger (1-3 j/sem.)'], ['1.55', 'Modéré (3-5 j/sem.)'], ['1.725', 'Actif (6-7 j/sem.)'], ['1.9', 'Très actif']];
+const KGOALS = [['-500', 'Perdre (−0,5 kg/sem.)'], ['-250', 'Perdre doucement'], ['0', 'Garder mon poids'], ['250', 'Prendre doucement'], ['500', 'Prendre (+0,5 kg/sem.)']];
+const lastKg = () => [...S.weights].sort((a, b) => a.date.localeCompare(b.date)).pop()?.kg ?? null;
+function kcalCalc() {
+  const st = S.settings;
+  const kg = Number(lastKg());
+  const cm = Number(st.heightCm);
+  const age = st.birthYear ? new Date().getFullYear() - Number(st.birthYear) : null;
+  if (!kg || !cm || !age || !st.sex) return null;
+  const bmr = 10 * kg + 6.25 * cm - 5 * age + (st.sex === 'f' ? -161 : 5);
+  const k = bmr * Number(st.activity || 1.375) + Number(st.kgoal || 0);
+  return Math.max(st.sex === 'f' ? 1200 : 1500, Math.round(k / 50) * 50);
+}
+const kcalGoal = () => (S.settings.kcalAuto !== false && kcalCalc()) || Number(S.settings.kcalGoal) || 2200;
 // 1 quand on est à ±10 % de l'objectif, puis baisse doucement.
 function nutriScore(d) {
   const k = Number(S.meals[d]?.kcal) || 0;
@@ -677,24 +793,25 @@ function viewAccueil() {
         <li><i style="background:var(--acc2)"></i>Nutrition<b>${S.meals[t]?.kcal ? fmtN(S.meals[t].kcal) + ' kcal' : '—'}</b></li>
       </ul>
     </div>
-    <div class="tile" data-act="go" data-v="jour" role="button" tabindex="0">
+    <div class="tile pmt" data-act="go" data-v="jour" role="button" tabindex="0">
       <span class="tl-h">Prières</span>
       <b class="tl-v">${pc}<small>/5</small></b>
       <div class="dots5">${PRAYERS.map(([k]) => `<i class="${e[k] ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="pm"><button type="button" class="mn" data-act="pray-undo" aria-label="Enlever une prière">−</button><button type="button" class="pp" data-act="pray-next" aria-label="Prière suivante faite">+1</button></div>
     </div>
-    <div class="tile watert" data-act="go" data-v="jour" role="button" tabindex="0">
+    <div class="tile watert pmt" data-act="go" data-v="jour" role="button" tabindex="0">
       <div class="minig"><div class="fill" data-ak="home-water" data-ap="height" style="height:${wp}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div></div>
       <span class="tl-h">Eau</span>
       <b class="tl-v">${fmtN(water / 1000)}<small> L</small></b>
-      <button type="button" class="plus" data-act="water-today" data-v="250" aria-label="Ajouter un verre">${icon('plus', 18)}</button>
+      <div class="pm"><button type="button" class="mn" data-act="water-today" data-v="-250" aria-label="Enlever un verre">−</button><button type="button" class="pp" data-act="water-today" data-v="250" aria-label="Ajouter un verre">+</button></div>
     </div>
-    <div class="tile span2 moneyt" data-act="go" data-v="argent" role="button" tabindex="0">
+    <div class="tile span2 moneyt priv" data-act="go" data-v="argent" role="button" tabindex="0">
       <div><span class="tl-h">Solde</span><b class="tl-v ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</b><small class="tl-s">7 jours : −${fmt$(spend.reduce((a, b) => a + b, 0))}</small></div>
       <div class="spark">${spend
         .map((v, i) => `<span><i style="height:${Math.max(6, (v / spMax) * 100)}%" class="${i === 6 ? 'on' : ''}"></i><small>${new Date(days7[i] + 'T12:00').toLocaleDateString('fr-CA', { weekday: 'narrow' })}</small></span>`)
         .join('')}</div>
     </div>
-    <div class="tile" data-act="go" data-v="argent" role="button" tabindex="0">
+    <div class="tile priv" data-act="go" data-v="argent" role="button" tabindex="0">
       <span class="tl-h">Prochain paiement</span>
       ${next ? `<b class="tl-m">${h(next.name)}</b><small class="tl-s">${fmt$(next.amount)} · ${shortDate(next.next)}</small>${next.next < t ? '<span class="pill r">En retard</span>' : next.next <= addDays(t, 3) ? '<span class="pill o">Bientôt</span>' : '<span class="pill g">Prévu</span>'}` : '<small class="tl-s">Aucun</small>'}
     </div>
@@ -702,6 +819,22 @@ function viewAccueil() {
       <span class="tl-h">Tâches</span>
       <b class="tl-v">${due}</b>
       <small class="tl-s">${due ? "pour aujourd'hui" : 'Rien à faire 🎉'}</small>
+    </div>
+    <div class="tile dsk span2 nutt" data-act="go" data-v="jour" role="button" tabindex="0">
+      <span class="tl-h">Nutrition</span>
+      <b class="tl-v">${S.meals[t]?.kcal ? fmtN(S.meals[t].kcal) : '–'}<small> / ${fmtN(kcalGoal())} kcal</small></b>
+      <div class="hbar"><i style="width:${Math.min(100, ((Number(S.meals[t]?.kcal) || 0) / kcalGoal()) * 100)}%"></i></div>
+      <small class="tl-s">${[['Protéines', S.meals[t]?.protein], ['Glucides', S.meals[t]?.carbs], ['Lipides', S.meals[t]?.fat]].filter((x) => x[1] != null).map(([l, v]) => `${l} ${fmtN(v)} g`).join(' · ') || "Qu'as-tu mangé aujourd'hui ?"}</small>
+    </div>
+    <div class="tile dsk" data-act="go" data-v="sante" role="button" tabindex="0">
+      <span class="tl-h">Cœur</span>
+      <b class="tl-v">${S.health[t]?.rest ?? S.health[t]?.hr?.mean ?? '–'}<small> bpm</small></b>
+      <small class="tl-s">${S.health[t]?.rest ? 'au repos' : 'Synchronise dans Santé'}</small>
+    </div>
+    <div class="tile dsk" data-act="go" data-v="sante" role="button" tabindex="0">
+      <span class="tl-h">Pas</span>
+      <b class="tl-v">${S.health[t]?.steps != null ? fmtN(S.health[t].steps) : '–'}</b>
+      <small class="tl-s">${S.health[t]?.active ? `${fmtN(S.health[t].active)} kcal actives` : "aujourd'hui"}</small>
     </div>
     ${calMini()}
   </div>`;
@@ -729,12 +862,12 @@ function alerts() {
   const late = S.tasks.filter((x) => !x.done && x.due && x.due < t);
   if (late.length) a.push({ c: 'r', label: `${late.length} tâche${late.length > 1 ? 's' : ''} en retard`, sub: late.map((x) => x.title).slice(0, 3).join(', '), run: () => go('objectifs') });
   for (const r of S.recurring)
-    if (r.next <= t) a.push({ c: r.next < t ? 'r' : 'o', label: `${r.next < t ? 'Paiement en retard' : "À payer aujourd'hui"} : ${r.name}`, sub: `${fmt$(r.amount)} · ${shortDate(r.next)}`, run: () => go('argent') });
+    if (r.next <= t) a.push({ c: r.next < t ? 'r' : 'o', label: `${r.next < t ? 'Paiement en retard' : "À payer aujourd'hui"} : ${r.name}`, sub: `${fmt$(r.amount)} · ${shortDate(r.next)}`, m: true, run: () => go('argent') });
   const m = t.slice(0, 7);
   for (const c of S.categories) {
     if (c.kind !== 'depense' || !c.budget) continue;
     const s = S.tx.filter((x) => x.type === 'depense' && x.category === c.id && x.date.startsWith(m)).reduce((z, x) => z + Number(x.amount), 0);
-    if (s > c.budget) a.push({ c: 'o', label: `Budget dépassé : ${c.name}`, sub: `${fmt$(s)} / ${fmt$(c.budget)}`, run: () => go('argent') });
+    if (s > c.budget) a.push({ c: 'o', label: `Budget dépassé : ${c.name}`, sub: `${fmt$(s)} / ${fmt$(c.budget)}`, m: true, run: () => go('argent') });
   }
   const used = S.tx.length || Object.keys(S.journal).length || S.tasks.length;
   if (used && (!S.settings.lastBackup || S.settings.lastBackup < addDays(t, -7)))
@@ -748,7 +881,7 @@ $('#bell').addEventListener('click', (e) => {
   if (!box.classList.contains('hidden')) return box.classList.add('hidden');
   noteItems = alerts();
   box.innerHTML = noteItems.length
-    ? noteItems.map((x, i) => `<button type="button" data-i="${i}"><span class="pill ${x.c}" style="width:8px;height:8px;padding:0"></span><span class="pl"><b>${h(x.label)}</b><small>${h(x.sub)}</small></span></button>`).join('')
+    ? noteItems.map((x, i) => `<button type="button" data-i="${i}"><span class="pill ${x.c}" style="width:8px;height:8px;padding:0"></span><span class="pl"><b>${h(x.label)}</b><small class="${x.m ? 'privt' : ''}">${h(x.sub)}</small></span></button>`).join('')
     : '<div class="none">Tout est à jour ✓</div>';
   box.classList.remove('hidden');
 });
@@ -866,12 +999,12 @@ function viewJour() {
       ).join('')}</div>
     </div>
 
-    <div class="tile watert" data-act="open" data-v="eau" role="button" tabindex="0">
+    <div class="tile watert pmt" data-act="open" data-v="eau" role="button" tabindex="0">
       <div class="minig"><div class="fill" data-ak="jour-water" data-ap="height" style="height:${wp}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div></div>
       <span class="tl-h">Eau</span>
       <b class="tl-v">${fmtN(water / 1000)}<small> L</small></b>
       <small class="tl-s">sur ${fmtN(goal / 1000)} L</small>
-      <button type="button" class="plus" data-act="water" data-v="250" aria-label="Ajouter un verre">${icon('plus', 18)}</button>
+      <div class="pm"><button type="button" class="mn" data-act="water" data-v="-250" aria-label="Enlever un verre">−</button><button type="button" class="pp" data-act="water" data-v="250" aria-label="Ajouter un verre">+</button></div>
     </div>
 
     <div class="tile" data-act="open" data-v="sport" role="button" tabindex="0">
@@ -898,6 +1031,32 @@ function viewJour() {
   </div>`;
 }
 
+// Chaque jour, une seule fois : une tâche simple cochée hier disparaît ; une tâche
+// « chaque jour » ou « chaque semaine » cochée revient, décochée, à sa prochaine date.
+const REP_LBL = { jour: 'chaque jour', semaine: 'chaque semaine' };
+function rollTasks() {
+  const t = today();
+  if (S.settings.tasksRolled === t) return;
+  S.tasks = S.tasks.filter((x) => {
+    if (x.rep === 'jour') {
+      if (x.done && (x.doneOn || '') < t) (x.done = false), (x.doneOn = null), (x.due = t);
+      else if (!x.done && x.due && x.due < t) x.due = t;
+      return true;
+    }
+    if (x.rep === 'semaine') {
+      if (x.done && (x.doneOn || '') < t) {
+        let n = x.due || t;
+        while (n <= (x.doneOn || t)) n = addDays(n, 7);
+        Object.assign(x, { done: false, doneOn: null, due: n });
+      }
+      return true;
+    }
+    if (x.done && !x.doneOn) x.doneOn = t;
+    return !(x.done && x.doneOn < t);
+  });
+  S.settings.tasksRolled = t;
+  save();
+}
 // Tâches du jour : celles prévues ce jour-là ; aujourd'hui aussi celles en retard (et celles cochées aujourd'hui).
 function dayTasks(d) {
   const t = today();
@@ -913,10 +1072,10 @@ function tasksTile() {
       ${list.length ? `<div class="tlist">${list
         .map(
           (x) => `<button type="button" class="trow jt ${x.done ? 'done' : ''}" data-act="task-tog" data-v="${x.id}" aria-pressed="${!!x.done}">
-          <span class="tcheck ${x.done ? 'on' : ''}">${CHECK_SVG}</span><span class="tl"><b>${h(x.title)}</b>${x.due && x.due < day ? `<small class="tag late">En retard</small>` : ''}</span></button>`,
+          <span class="tcheck ${x.done ? 'on' : ''}">${CHECK_SVG}</span><span class="tl"><b>${h(x.title)}</b>${x.rep ? `<small class="tag">🔁 ${REP_LBL[x.rep]}</small>` : ''}${x.due && x.due < day ? `<small class="tag late">En retard</small>` : ''}</span></button>`,
         )
         .join('')}</div>` : ''}
-      <form class="jadd" data-form="jtask" autocomplete="off"><input name="t" type="text" placeholder="Ajouter une tâche" enterkeyhint="done" aria-label="Nouvelle tâche"><button type="submit" aria-label="Ajouter">${icon('plus', 18)}</button></form>
+      <form class="jadd" data-form="jtask" autocomplete="off"><input name="t" type="text" placeholder="Ajouter une tâche" enterkeyhint="done" aria-label="Nouvelle tâche"><select name="r" aria-label="Répétition"><option value="">1 fois</option><option value="jour">Chaque jour</option><option value="semaine">Chaque sem.</option></select><button type="submit" aria-label="Ajouter">${icon('plus', 18)}</button></form>
     </div>`;
 }
 function nutriTile() {
@@ -958,6 +1117,7 @@ function panelHTML(p) {
       `<div class="stepper"><button type="button" data-act="kcal" data-v="-100" aria-label="Moins 100">−</button><b>${m.kcal ? fmtN(m.kcal) : '–'}<small> kcal</small></b><button type="button" data-act="kcal" data-v="100" aria-label="Plus 100">+</button></div>
       <div class="quickk">${[250, 500, 800].map((v) => `<button type="button" data-act="kcal" data-v="${v}">+${v}</button>`).join('')}</div>
       <div class="plabel">Macros (g)</div><div class="macs">${mi('protein', 'Protéines')}${mi('carbs', 'Glucides')}${mi('fat', 'Lipides')}</div>
+      <button type="button" class="kgoal" data-act="kcal-set">Objectif : ${fmtN(kcalGoal())} kcal par jour <span>Modifier ›</span></button>
       <button type="button" class="btn light syncb" data-act="health-sync">${icon('spark', 16)} Prendre dans MyFitnessPal</button>
       <button type="button" class="linkbtn mfpimp" data-act="watch-import">Importer l'export MyFitnessPal (.zip)</button>`
     );
@@ -1152,6 +1312,7 @@ function viewArgent() {
   }
   mpage = null;
   setTitle('Argent');
+  const hideBtn = blurMoney() && moneyOpen ? `<button type="button" class="mhide" data-act="money-hide">${icon('lock', 14)} Masquer</button>` : '';
   const t = today();
   const total = totalBalance();
   const { monthTx, spent, earned } = monthNums();
@@ -1170,7 +1331,7 @@ function viewArgent() {
   const week = sumTx('depense', addDays(t, -6), addDays(t, 1));
   const tile = (p, main, sub = '', extra = '', cls = '') =>
     `<div class="tile mt ${cls}" data-act="mpage" data-v="${p}" role="button" tabindex="0"><span class="mt-h">${MPAGES[p]}</span><span class="chev">${icon('right', 16)}</span>${main}${sub ? `<small class="tl-s">${sub}</small>` : ''}${extra}</div>`;
-  return `<div class="bento mhub">
+  return `${hideBtn}<div class="bento mhub">
     <div class="tile span2 mtot beam" data-act="mpage" data-v="comptes" role="button" tabindex="0">
       <span class="tl-h">Solde total</span>
       <b class="tl-v ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</b>
@@ -1373,7 +1534,7 @@ function viewObjectifs() {
       const due = x.due ? (x.due < t ? `<span class="tag late">En retard · ${shortDate(x.due)}</span>` : x.due === t ? '<span class="tag today">Aujourd\'hui</span>' : `<span class="tag">${shortDate(x.due)}</span>`) : '';
       return `<div class="trow ${x.done ? 'done' : ''}">
         <button type="button" class="tcheck ${x.done ? 'on' : ''}" data-act="task-tog" data-v="${x.id}" aria-label="${x.done ? 'Rouvrir' : 'Terminer'}">${CHECK_SVG}</button>
-        <div class="tl" data-act="task-edit" data-v="${x.id}"><b>${h(x.title)}</b>${due || g || pr ? `<small>${due}${g ? ` <span class="tag">🎯 ${h(g.title)}</span>` : ''}${pr ? ` <span class="tag">📁 ${h(pr.name)}</span>` : ''}</small>` : ''}</div>
+        <div class="tl" data-act="task-edit" data-v="${x.id}"><b>${h(x.title)}</b>${due || g || pr || x.rep ? `<small>${x.rep ? `<span class="tag">🔁 ${REP_LBL[x.rep]}</span> ` : ''}${due}${g ? ` <span class="tag">🎯 ${h(g.title)}</span>` : ''}${pr ? ` <span class="tag">📁 ${h(pr.name)}</span>` : ''}</small>` : ''}</div>
       </div>`;
     };
     const empty = {
@@ -1385,7 +1546,7 @@ function viewObjectifs() {
     body = `
     <form class="quick" data-form="task">
       <input name="t" placeholder="Ajouter une tâche…" autocomplete="off" enterkeyhint="done" maxlength="140">
-      <select name="d" aria-label="Échéance"><option value="0">Aujourd'hui</option><option value="1">Demain</option><option value="7">Dans 1 sem.</option><option value="">Sans date</option></select>
+      <select name="d" aria-label="Échéance"><option value="0">Aujourd'hui</option><option value="1">Demain</option><option value="7">Dans 1 sem.</option><option value="">Sans date</option><option value="r:jour">Chaque jour</option><option value="r:semaine">Chaque semaine</option></select>
       <button type="submit" aria-label="Ajouter">${icon('plus', 20)}</button>
     </form>
     <div class="filters">${[
@@ -1450,17 +1611,40 @@ function goalCurrent(g) {
 }
 
 // ----- Réglages -----
+const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${l}</option>`).join('');
+function kcalCalcLine() {
+  const c = kcalCalc();
+  if (!c) return 'Remplis ton profil pour calculer tes calories.';
+  if (S.settings.kcalAuto !== false) return `Calculé d'après ton profil : <b>${fmtN(c)} kcal</b>`;
+  return `Conseillé : <b>${fmtN(c)} kcal</b> <button type="button" class="linkbtn" data-act="kcal-auto">Utiliser</button>`;
+}
+function refreshKcal() {
+  const c = $('#kcalCalc');
+  if (c) c.innerHTML = kcalCalcLine();
+  const i = $('#kcalIn');
+  if (i && document.activeElement !== i) i.value = kcalGoal();
+}
 function viewReglages() {
   setTitle('Réglages');
+  const st = S.settings;
   const cur = document.documentElement.dataset.theme;
   return `<div class="set">
   <div class="slabel">Thème</div>
   <div class="themes">${THEMES.map(([k, l, acc, bg]) => `<button type="button" data-act="theme" data-v="${k}" class="${cur === k ? 'on' : ''}" style="--sw-acc:${acc};--sw-bg:${bg}"><i></i><span>${l}</span></button>`).join('')}</div>
   <div class="slabel">Profil</div>
   <div class="card list">
-    <div class="field"><label>Taille (cm)</label><input type="number" inputmode="decimal" data-set="heightCm" value="${S.settings.heightCm ?? ''}"></div>
-    <div class="field"><label>Eau par jour (ml)</label><input type="number" inputmode="numeric" data-set="waterGoal" value="${S.settings.waterGoal ?? ''}"></div>
-    <div class="field"><label>Calories par jour</label><input type="number" inputmode="numeric" data-set="kcalGoal" value="${S.settings.kcalGoal ?? ''}"></div>
+    <div class="field"><label>Sexe</label><select data-sett="sex">${opts([['', '—'], ['h', 'Homme'], ['f', 'Femme']], st.sex)}</select></div>
+    <div class="field"><label>Année de naissance</label><input type="number" inputmode="numeric" data-set="birthYear" value="${st.birthYear ?? ''}" placeholder="2000"></div>
+    <div class="field"><label>Taille (cm)</label><input type="number" inputmode="decimal" data-set="heightCm" value="${st.heightCm ?? ''}"></div>
+    <div class="field"><label>Poids (kg)</label><input type="number" inputmode="decimal" data-weight="1" value="${lastKg() ?? ''}"></div>
+    <div class="field"><label>Activité</label><select data-sett="activity">${opts(ACTIVITY, st.activity || '1.375')}</select></div>
+    <div class="field"><label>Objectif</label><select data-sett="kgoal">${opts(KGOALS, st.kgoal || '0')}</select></div>
+  </div>
+  <div class="slabel">Chaque jour</div>
+  <div class="card list">
+    <div class="field"><label>Calories</label><input type="number" inputmode="numeric" data-set="kcalGoal" id="kcalIn" value="${kcalGoal()}"></div>
+    <div class="kcalc" id="kcalCalc">${kcalCalcLine()}</div>
+    <div class="field"><label>Eau (ml)</label><input type="number" inputmode="numeric" data-set="waterGoal" value="${st.waterGoal ?? ''}"></div>
   </div>
   <div class="slabel">Habitudes</div>
   <div class="card list">
@@ -1470,6 +1654,7 @@ function viewReglages() {
   <div class="slabel">Données</div>
   <div class="minibtns"><button type="button" data-act="export">Sauvegarder</button><button type="button" data-act="import">Restaurer</button></div>
   <div class="slabel">Sécurité</div>
+  <div class="card list"><div class="prow sw1"><span>Flouter l'argent</span><button type="button" class="switch ${blurMoney() ? 'on' : ''}" data-act="money-blur" aria-pressed="${blurMoney()}" aria-label="Flouter l'argent"></button></div></div>
   <div class="minibtns"><button type="button" data-act="lock">Verrouiller</button><button type="button" data-act="pin">Code</button><button type="button" class="danger" data-act="wipe">Effacer</button></div>
   <div class="foot">LIFE OS ${APP_VERSION}${S.settings.lastBackup ? ` · sauvegardé le ${shortDate(S.settings.lastBackup)}` : ''}</div>
   </div>`;
@@ -1723,10 +1908,12 @@ const forms = {
       fields: [
         { name: 'title', label: 'Tâche', value: x.title, required: true },
         { name: 'due', label: 'Échéance', type: 'date', value: x.due },
+        { name: 'rep', label: 'Répétition', type: 'select', value: x.rep || '', options: [['', 'Une seule fois (effacée le lendemain une fois cochée)'], ['jour', 'Chaque jour'], ['semaine', 'Chaque semaine']] },
         { name: 'goal', label: 'Objectif lié', type: 'select', value: x.goal, options: [['', '—'], ...S.goals.map((g) => [g.id, g.title])] },
         { name: 'project', label: 'Projet', type: 'select', value: x.project, options: [['', '—'], ...(S.projects || []).map((p) => [p.id, p.name])] },
       ],
       onSave(v) {
+        if (v.rep && !v.due) v.due = today();
         if (isNew) S.tasks.push({ id: uid(), done: false, ...v });
         else Object.assign(x, v);
       },
@@ -1794,6 +1981,11 @@ const forms = {
 
 // ---------- Actions ----------
 async function onAct(e) {
+  // Montant flouté : le toucher demande Face ID au lieu d'ouvrir la tuile.
+  if (!moneyOpen && blurMoney() && e.target.closest?.('.priv')) {
+    e.stopPropagation();
+    return openMoney();
+  }
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const { act, f, v } = el.dataset;
@@ -1900,6 +2092,32 @@ async function onAct(e) {
       m.src = 'manuel';
       break;
     }
+    case 'money-blur':
+      if (blurMoney() || (await verifyUser())) S.settings.moneyBlur = !blurMoney();
+      setMoney(false);
+      break;
+    case 'money-open':
+      return openMoney();
+    case 'money-hide':
+      setMoney(false);
+      return render();
+    case 'kcal-auto':
+      S.settings.kcalAuto = true;
+      break;
+    case 'kcal-set':
+      $('#sheet').close();
+      return go('reglages');
+    case 'pray-next': {
+      const k = PRAYERS.find(([x]) => !J(today())[x]);
+      if (k) J(today())[k[0]] = true;
+      else return toast('Les 5 prières sont faites ✓');
+      break;
+    }
+    case 'pray-undo': {
+      const k = [...PRAYERS].reverse().find(([x]) => J(today())[x]);
+      if (k) J(today())[k[0]] = false;
+      break;
+    }
     case 'health-sync':
       return syncHealth();
     case 'health-paste':
@@ -1988,14 +2206,27 @@ function onChange(e) {
     save();
     panelDirty = true;
   }
+  if (el.dataset.weight) {
+    const kg = num(el.value);
+    if (kg) {
+      const w = S.weights.find((x) => x.date === today());
+      if (w) w.kg = kg;
+      else S.weights.push({ id: uid(), date: today(), kg });
+    }
+    save();
+    refreshKcal();
+  }
+  if (el.dataset.set === 'kcalGoal') S.settings.kcalAuto = false;
   if (el.dataset.set) {
     S.settings[el.dataset.set] = num(el.value);
     save();
+    refreshKcal();
   }
   if (el.dataset.sett) {
     S.settings[el.dataset.sett] = el.value.trim();
     save();
     drawHeader();
+    refreshKcal();
   }
   if (el.dataset.ui === 'donut') {
     donutDays = Number(el.value);
@@ -2010,7 +2241,7 @@ $('#view').addEventListener('submit', (e) => {
     const inp = e.target.elements.t;
     const title = inp.value.trim();
     if (!title) return inp.focus();
-    S.tasks.push({ id: uid(), title, due: day, done: false, goal: '', project: '' });
+    S.tasks.push({ id: uid(), title, due: day, rep: e.target.elements.r?.value || '', done: false, goal: '', project: '' });
     save();
     render();
     $('#view .jadd input')?.focus();
@@ -2021,8 +2252,9 @@ $('#view').addEventListener('submit', (e) => {
     const title = e.target.t.value.trim();
     if (!title) return e.target.t.focus();
     const d = e.target.d.value;
-    S.tasks.push({ id: uid(), title, due: d === '' ? '' : addDays(today(), Number(d)), done: false, goal: '', project: '' });
-    taskFilter = d === '' ? 'sans' : d === '0' ? 'auj' : 'avenir';
+    const r = d.startsWith('r:') ? d.slice(2) : '';
+    S.tasks.push({ id: uid(), title, due: r ? today() : d === '' ? '' : addDays(today(), Number(d)), rep: r, done: false, goal: '', project: '' });
+    taskFilter = r || d === '0' ? 'auj' : d === '' ? 'sans' : 'avenir';
     save();
     render();
     $('#view .quick input')?.focus();
@@ -2230,7 +2462,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.2';
+const APP_VERSION = '4.3';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

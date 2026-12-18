@@ -124,12 +124,12 @@ main{padding:2px 14px calc(110px + var(--safe-bottom))}
 
 @media (min-width:720px){header{padding:24px 28px 14px}main{padding:4px 26px 120px}}
 @media (min-width:900px){
-  body{padding-left:92px}
-  #nav{left:14px;top:14px;bottom:14px;transform:none;width:64px;flex-direction:column;align-items:center;gap:6px;padding:12px 0;border-radius:24px}
+  body{padding-left:108px}
+  #nav{left:18px;top:50%;bottom:auto;transform:translateY(-50%);width:78px;flex-direction:column;align-items:center;gap:8px;padding:14px 0;border-radius:28px}
   #nav .logo{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:var(--grad);color:var(--on-acc);margin-bottom:14px;box-shadow:0 10px 24px -8px rgba(var(--acc-rgb),.7)}
-  #nav button{flex:none;width:46px;height:46px;padding:0;border-radius:15px}
-  #nav button span{display:none}
-  #nav .navlock{display:flex;margin-top:auto}
+  #nav button{flex:none;width:62px;height:58px;padding:0;border-radius:17px;font-size:10.5px}
+  #nav .navlock{display:flex;margin-top:10px;height:46px}
+  #nav .navlock span{display:none}
   #nav .ind{border-radius:15px}
   main{padding-bottom:40px}
 }
@@ -524,6 +524,74 @@ svg.chart{width:100%;height:150px;display:block}
 .minibtns button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:14px;padding:11px 8px;font-size:13.5px;font-weight:600;box-shadow:var(--sh)}
 .minibtns button.danger{color:var(--red)}
 .foot{text-align:center;font-size:11.5px;color:var(--dim);margin:24px 0 8px}
+
+
+/* ===== Ajouts : code, argent flouté, + / −, calories, tâches ===== */
+.dsk{display:none!important}
+.pmt{padding-bottom:62px}
+.pad{touch-action:none;user-select:none;-webkit-user-select:none}
+.pad button.hit{animation:padhit .22s ease-out}
+@keyframes padhit{0%{background:var(--acc);color:var(--on-acc);transform:scale(.92)}100%{background:var(--card);transform:none}}
+.vault{filter:blur(16px) saturate(.6);pointer-events:none;user-select:none;-webkit-user-select:none}
+.vault-btn{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);z-index:12;display:flex;align-items:center;gap:8px;border:1px solid rgba(var(--acc-rgb),.5);background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--ink);border-radius:999px;padding:14px 22px;font-weight:650;font-size:15px;box-shadow:0 18px 40px -12px rgba(0,0,0,.6),0 0 0 6px rgba(var(--acc-rgb),.1)}
+@media (min-width:900px){.vault-btn{left:calc(50% + 54px)}}
+html:not(.money-open) .priv .tl-v,html:not(.money-open) .priv .tl-m,html:not(.money-open) .priv .tl-s,html:not(.money-open) .priv .spark,html:not(.money-open) .privt{filter:blur(9px);user-select:none;-webkit-user-select:none}
+html:not(.money-open) .priv::before{content:"🔒";position:absolute;right:14px;top:12px;font-size:13px;opacity:.7}
+.mhide{display:inline-flex;align-items:center;gap:6px;margin:0 0 10px;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:7px 12px;font-size:12.5px;font-weight:600}
+.pm{position:absolute;right:12px;bottom:12px;display:flex;gap:6px;z-index:2}
+.pm button{min-width:38px;height:38px;padding:0 9px;border-radius:12px;font:700 17px var(--num);display:grid;place-items:center}
+.pm .mn{border:1px solid var(--line2);background:var(--card2);color:var(--muted)}
+.pm .pp{border:0;background:var(--grad);color:var(--on-acc);box-shadow:0 8px 18px -6px rgba(var(--acc-rgb),.7)}
+.watert .minig{bottom:60px}
+.kgoal{display:flex;justify-content:space-between;align-items:center;width:100%;margin-top:14px;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:14px;padding:12px 14px;font-size:14px;font-weight:600}
+.kgoal span{color:var(--acc);font-weight:650}
+.kcalc{font-size:12.5px;color:var(--muted);padding:0 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.kcalc b{color:var(--ink)}
+.kcalc .linkbtn{margin:0;padding:4px 10px;font-size:12px}
+.field select{max-width:58%;text-align:right;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:10px;padding:8px 10px;outline:none;-webkit-appearance:none;appearance:none}
+.sw1{margin:0;padding:12px 0}
+.jadd select{flex:none;max-width:118px;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:10px;padding:6px 8px;font-size:13px}
+
+/* ===== Ordinateur : plus grand, plus rempli ===== */
+@media (min-width:1000px){
+  html,body{font-size:16px}
+  main{max-width:1480px;margin:0 auto;padding:6px 34px 48px}
+  header{max-width:1480px;margin:0 auto;padding:30px 34px 18px}
+  header h1{font-size:36px}
+  .iconbtn{width:46px;height:46px}
+  .bento{gap:16px}
+  .tile{padding:20px;min-height:150px;border-radius:26px}
+  .tl-h{font-size:14px}
+  .tl-v{font-size:40px}
+  .tl-v small{font-size:16px}
+  .tl-m{font-size:19px}
+  .tl-s{font-size:13.5px}
+  .tl-emo{font-size:38px}
+  .hero{min-height:240px;gap:28px;padding:26px}
+  .ringbig{width:170px;height:170px}
+  .ringbig b{font-size:34px}
+  .ringbig small{font-size:11px}
+  .lg2{gap:12px}
+  .lg2 li{font-size:15px}
+  .lg2 b{font-size:15px}
+  .prs button{padding:16px 0 12px;border-radius:18px}
+  .prs button span{font-size:26px}
+  .prs button small{font-size:12.5px}
+  .pm button{min-width:44px;height:44px;font-size:19px}
+  .watert .minig{bottom:68px;width:40px}
+  .wkd button{padding:10px 0 8px}
+  .wkd b{font-size:19px}
+  .card{padding:24px;border-radius:26px}
+  .card h2{font-size:18px}
+  .spark{height:96px}
+  .spark i{width:16px}
+  .hmap{gap:7px}
+  .hm{font-size:12.5px}
+  .set{max-width:720px}
+  .dsk{display:flex!important}
+  .pmt{padding-bottom:76px}
+}
+@media (min-width:1200px){.jb .taskt{grid-column:span 4}}
 
 /* ================= Mouvement ================= */
 .fx{position:fixed;z-index:80;pointer-events:none;border-radius:50%;background:radial-gradient(circle,rgba(var(--acc-rgb),.35) 0%,rgba(var(--acc-rgb),.15) 40%,transparent 70%);transform:scale(.2);animation:fx .55s ease-out forwards}
