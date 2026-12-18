@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#2F4A3F">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LIFE OS">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>LIFE OS</title>
+<style>
+:root{
+  --bg:#F4F1EA; --card:#FFFFFF; --ink:#1F2A25; --muted:#6B746F; --line:#E4DFD3;
+  --brand:#2F4A3F; --brand2:#4F7A68; --soft:#E7EFE9; --warn:#B4532A; --warnsoft:#F8E6DC;
+  --gold:#C89B3C; --radius:16px;
+  --safe-top:env(safe-area-inset-top); --safe-bottom:env(safe-area-inset-bottom);
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#121815; --card:#1B2420; --ink:#EEF2EF; --muted:#9AA69F; --line:#2A3631;
+    --brand:#7FB59C; --brand2:#A6D1BD; --soft:#22332B; --warnsoft:#3A2419; --warn:#F09A72; }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+body{padding-top:var(--safe-top);min-height:100vh;overscroll-behavior-y:none}
+button,input,select,textarea{font:inherit;color:inherit}
+.hidden{display:none!important}
+
+/* Verrou */
+#lock{position:fixed;inset:0;background:linear-gradient(160deg,#2F4A3F,#1C2D26);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:calc(var(--safe-top) + 20px) 24px calc(var(--safe-bottom) + 20px);z-index:50}
+#lock h1{margin:0;font-size:26px;letter-spacing:.5px}
+#lock p{margin:0;opacity:.8;text-align:center;min-height:22px}
+.dots{display:flex;gap:14px;margin:6px 0 10px}
+.dots span{width:14px;height:14px;border-radius:50%;border:2px solid #fff;opacity:.9}
+.dots span.on{background:#fff}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:16px}
+.pad button{height:76px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:28px}
+.pad button:active{background:rgba(255,255,255,.28)}
+.pad .ghost{background:transparent;font-size:16px}
+.shake{animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-10px)}75%{transform:translateX(10px)}}
+
+/* App */
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 18px 8px;display:flex;align-items:center;justify-content:space-between}
+header h1{margin:0;font-size:28px;font-weight:750;letter-spacing:-.3px}
+header .sub{color:var(--muted);font-size:14px}
+main{padding:0 14px calc(96px + var(--safe-bottom))}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--safe-bottom))}
+nav button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--muted);padding:4px 0}
+nav button b{font-size:22px;font-weight:400;filter:grayscale(1);opacity:.7}
+nav button.on{color:var(--brand)}
+nav button.on b{filter:none;opacity:1}
+.card{background:var(--card);border-radius:var(--radius);padding:14px 16px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.card h2{margin:0 0 10px;font-size:17px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card h2 small{font-weight:500;color:var(--muted);font-size:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row .l{min-width:0;flex:1}
+.row .l div:last-child{color:var(--muted);font-size:13px}
+.row .r{font-weight:600;white-space:nowrap}
+.muted{color:var(--muted)}
+.neg{color:var(--warn)}
+.pos{color:var(--brand)}
+.big{font-size:30px;font-weight:750;letter-spacing:-.5px}
+.field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.field:first-of-type{border-top:0}
+.field label{flex:1}
+.field input[type=number],.field input[type=text]{width:120px;text-align:right;border:0;background:var(--soft);border-radius:10px;padding:8px 10px}
+.field.wide{flex-direction:column;align-items:stretch}
+.field.wide input,.field.wide textarea{width:100%;text-align:left;border:0;background:var(--soft);border-radius:10px;padding:10px}
+textarea{resize:vertical;min-height:60px}
+.seg{display:flex;gap:6px}
+.seg button{width:38px;height:38px;border-radius:10px;border:0;background:var(--soft);font-weight:600}
+.seg button.on{background:var(--brand);color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:0;border-radius:999px;padding:9px 14px;background:var(--soft);font-weight:600}
+.chip.on{background:var(--brand);color:#fff}
+.prayers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.prayers button{border:0;border-radius:14px;padding:12px 0;background:var(--soft);font-weight:650;font-size:14px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.prayers button i{font-style:normal;font-size:20px}
+.prayers button.on{background:var(--brand);color:#fff}
+.switch{width:52px;height:32px;border-radius:999px;border:0;background:var(--line);position:relative;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.switch.on{background:var(--brand)}
+.switch.on::after{left:23px}
+.datebar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+.datebar button{border:0;background:var(--card);width:40px;height:40px;border-radius:12px;font-size:20px}
+.datebar input{border:0;background:var(--card);border-radius:12px;padding:9px 12px;font-weight:600;flex:1;text-align:center}
+.bar{height:8px;border-radius:99px;background:var(--soft);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--brand2);border-radius:99px}
+.bar.over i{background:var(--warn)}
+.btn{border:0;border-radius:12px;padding:12px 16px;background:var(--brand);color:#fff;font-weight:650;width:100%}
+.btn.light{background:var(--soft);color:var(--ink)}
+.btn.danger{background:var(--warnsoft);color:var(--warn)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.add{border:0;background:var(--soft);color:var(--brand);font-weight:700;border-radius:10px;padding:6px 12px;font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--soft);border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px}
+.stat span{font-size:12px;color:var(--muted)}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:12px;color:var(--muted)}
+.week div i{display:block;height:34px;border-radius:9px;background:var(--soft);margin-bottom:4px;font-style:normal;line-height:34px;font-weight:700;color:var(--ink)}
+.week div i.full{background:var(--brand);color:#fff}
+.week div i.part{background:color-mix(in srgb,var(--brand2) 45%,var(--soft))}
+svg.chart{width:100%;height:150px;display:block}
+.check{width:26px;height:26px;border-radius:8px;border:2px solid var(--brand2);background:none;flex:none;color:#fff;font-weight:800}
+.check.on{background:var(--brand2)}
+.done .l div:first-child{text-decoration:line-through;color:var(--muted)}
+.tag{font-size:12px;font-weight:700;border-radius:6px;padding:2px 6px;background:var(--soft)}
+.tag.late{background:var(--warnsoft);color:var(--warn)}
+.empty{color:var(--muted);font-size:14px;padding:6px 0}
+
+/* Feuille (formulaire) */
+dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:560px;border-radius:22px 22px 0 0;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog form{padding:18px 18px calc(18px + var(--safe-bottom))}
+dialog h3{margin:0 0 12px;font-size:19px}
+.f{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.f label{font-size:13px;color:var(--muted);font-weight:600}
+.f input,.f select,.f textarea{border:0;border-radius:12px;padding:12px;background:var(--card);width:100%;-webkit-appearance:none;appearance:none}
+.toast{position:fixed;left:50%;bottom:calc(90px + var(--safe-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="lock">
+  <h1>LIFE OS</h1>
+  <p id="lockMsg">Chargement…</p>
+  <div class="dots" id="dots"></div>
+  <div class="pad" id="pad"></div>
+</div>
+<div id="app" class="hidden">
+  <header><div><h1 id="title"></h1><div class="sub" id="subtitle"></div></div></header>
+  <main id="view"></main>
+  <nav id="nav"></nav>
+</div>
+<dialog id="sheet"><form method="dialog" id="sheetForm"></form></dialog>
+<div class="toast" id="toast"></div>
+<input type="file" id="importFile" accept="application/json,.json,.lifeos" class="hidden">
+<script src="app.js"></script>
+</body>
+</html>
