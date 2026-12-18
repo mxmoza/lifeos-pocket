@@ -263,7 +263,9 @@ function enter() {
   $('#app').classList.remove('hidden');
   day = today();
   tab = 'accueil';
+  applyTheme(S.settings.theme || document.documentElement.dataset.theme);
   render();
+  countUp();
   if (navigator.storage?.persist) navigator.storage.persist();
 }
 
@@ -286,24 +288,46 @@ const IC = {
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
   gear: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   lock: '<rect x="4.5" y="11" width="15" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   bell: '<path d="M6 8.5a6 6 0 0 1 12 0c0 6.5 2.5 8.5 2.5 8.5h-17S6 15 6 8.5"/><path d="M10.2 20.5a2 2 0 0 0 3.6 0"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
-  expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
   left: '<path d="m14.5 18-6-6 6-6"/>',
   right: '<path d="m9.5 18 6-6-6-6"/>',
   spark: '<path d="M12 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7z"/>',
-  send: '<path d="M5 12h13M13 6l6 6-6 6"/>',
   up: '<path d="M7 17 17 7M9 7h8v8"/>',
   down: '<path d="M7 7l10 10M17 9v8H9"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   logo: '<path d="M5 19V5M5 19h14M9 15l3.5-4 3 2.5L19 8"/>',
 };
 const icon = (n, s = 20) =>
   `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
-$('#qIc').innerHTML = icon('search', 18);
 $('#bellIc').innerHTML = icon('bell', 19);
+$('#gear').innerHTML = icon('gear', 19);
 $('#lockLogo').innerHTML = icon('logo', 28);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ---------- Thèmes ----------
+const THEMES = [
+  ['nuit', 'Nuit', '#5B8DEF', '#0A0A0C'],
+  ['aurore', 'Aurore', '#FF8A65', '#110D12'],
+  ['foret', 'Forêt', '#4ADE9B', '#08110E'],
+  ['sable', 'Sable', '#D2603A', '#F3EEE6'],
+];
+function applyTheme(t) {
+  const th = THEMES.find((x) => x[0] === t) || THEMES[0];
+  document.documentElement.dataset.theme = th[0];
+  try {
+    localStorage.setItem('lifeos-theme', th[0]);
+  } catch {
+    // stockage indisponible : thème par défaut au prochain lancement
+  }
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', th[3]);
+}
+try {
+  applyTheme(localStorage.getItem('lifeos-theme'));
+} catch {
+  applyTheme('nuit');
+}
 
 // ---------- Rendu ----------
 const TABS = [
@@ -312,25 +336,48 @@ const TABS = [
   ['argent', 'wallet', 'Argent'],
   ['sante', 'pulse', 'Santé'],
   ['objectifs', 'target', 'Objectifs'],
-  ['reglages', 'gear', 'Réglages'],
 ];
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let navBuilt = false;
+function buildNav() {
+  $('#nav').innerHTML =
+    `<div class="logo">${icon('logo', 22)}</div><span class="ind" aria-hidden="true"></span>` +
+    TABS.map(([id, ic, label]) => `<button type="button" data-tab="${id}" title="${label}" aria-label="${label}">${icon(ic, 22)}<span>${label}</span></button>`).join('') +
+    `<button type="button" class="navlock" data-tab="__lock" title="Verrouiller" aria-label="Verrouiller">${icon('lock', 22)}</button>`;
+  navBuilt = true;
+}
+function markNav() {
+  let on = null;
+  $('#nav')
+    .querySelectorAll('[data-tab]')
+    .forEach((b) => {
+      const k = b.dataset.tab === tab;
+      b.classList.toggle('on', k);
+      if (k) on = b;
+    });
+  const ind = $('#nav .ind');
+  ind.style.opacity = on ? 1 : 0;
+  if (on) {
+    ind.style.width = on.offsetWidth + 'px';
+    ind.style.height = on.offsetHeight + 'px';
+    ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  }
+  $('#gear').classList.toggle('on', tab === 'reglages');
+}
+window.addEventListener('resize', () => S && markNav());
+
 function render() {
   if (!S) return;
-  $('#nav').innerHTML =
-    `<div class="logo">${icon('logo', 22)}</div>` +
-    TABS.map(
-      ([id, ic, label]) =>
-        `<button type="button" data-tab="${id}" class="${tab === id ? 'on' : ''}" title="${label}" aria-label="${label}">${icon(ic, 22)}<span>${label}</span></button>`,
-    ).join('') +
-    `<button type="button" class="navlock" data-tab="__lock" title="Verrouiller" aria-label="Verrouiller">${icon('lock', 22)}<span>Verrou</span></button>`;
+  if (!navBuilt) buildNav();
   const views = { accueil: viewAccueil, jour: viewJour, argent: viewArgent, sante: viewSante, objectifs: viewObjectifs, reglages: viewReglages };
   const y = window.scrollY;
   const html = views[tab]();
   // Garde les valeurs affichées avant le rendu pour les animer vers les nouvelles.
   const prev = {};
-  document.querySelectorAll('#view [data-ak]').forEach((el) => (prev[el.dataset.ak] = el.style.getPropertyValue(el.dataset.ap)));
-  $('#view').innerHTML = ['accueil', 'objectifs'].includes(tab) ? html : `<div class="cols">${html}</div>`;
-  document.querySelectorAll('#view [data-ak]').forEach((el) => {
+  document.querySelectorAll('[data-ak]').forEach((el) => (prev[el.dataset.ak] = el.style.getPropertyValue(el.dataset.ap)));
+  $('#view').innerHTML = ['accueil', 'objectifs', 'jour', 'reglages'].includes(tab) ? html : `<div class="cols">${html}</div>`;
+  if (panel && $('#sheet').open) $('#sheetForm').innerHTML = panelHTML(panel);
+  document.querySelectorAll('[data-ak]').forEach((el) => {
     const prop = el.dataset.ap;
     const to = el.style.getPropertyValue(prop);
     const from = prev[el.dataset.ak];
@@ -342,23 +389,32 @@ function render() {
     el.style.setProperty(prop, to);
   });
   if (bumpKey) {
-    const el = [...document.querySelectorAll('#view [data-act]')].find((x) => actKey(x) === bumpKey);
+    const el = [...document.querySelectorAll('#view [data-act], #sheetForm [data-act]')].find((x) => actKey(x) === bumpKey);
     el?.classList.add('bump');
     bumpKey = null;
   }
+  markNav();
   drawHeader();
   window.scrollTo(0, y);
 }
 let bumpKey = null;
 const actKey = (el) => `${el.dataset.act}|${el.dataset.f || ''}|${el.dataset.v || ''}`;
+const tabIndex = (t) => (t === 'reglages' ? 99 : TABS.findIndex((x) => x[0] === t));
 function go(t) {
-  tab = t;
-  render();
-  window.scrollTo(0, 0);
-  const v = $('#view');
-  v.classList.remove('enter');
-  void v.offsetWidth;
-  v.classList.add('enter');
+  const run = () => {
+    tab = t;
+    render();
+    window.scrollTo(0, 0);
+    const v = $('#view');
+    v.classList.remove('enter');
+    void v.offsetWidth;
+    v.classList.add('enter');
+    countUp();
+  };
+  if (document.startViewTransition && !reduced() && t !== tab) {
+    document.documentElement.dataset.dir = tabIndex(t) >= tabIndex(tab) ? 'fwd' : 'back';
+    document.startViewTransition(run);
+  } else run();
 }
 $('#nav').addEventListener('click', (e) => {
   const t = e.target.closest('button')?.dataset.tab;
@@ -366,16 +422,39 @@ $('#nav').addEventListener('click', (e) => {
   if (t === '__lock') return showLock();
   go(t);
 });
+$('#gear').addEventListener('click', () => go('reglages'));
 function setTitle(t, sub = '') {
   $('#title').textContent = t;
   $('#subtitle').textContent = sub;
+  $('#subtitle').classList.toggle('hidden', !sub);
 }
 function drawHeader() {
-  const name = (S.settings.name || '').trim();
-  $('#meName').textContent = name || 'Moi';
-  $('#meAv').textContent = (name || 'M').slice(0, 1).toUpperCase();
   $('#bellDot').classList.toggle('hidden', !alerts().length);
 }
+// Les chiffres montent jusqu'à leur valeur à l'arrivée sur une page.
+function countUp() {
+  if (reduced()) return;
+  document.querySelectorAll('#view [data-count]').forEach((el) => {
+    const to = Number(el.dataset.count);
+    const fmt = el.dataset.fmt;
+    const f = (v) => (fmt === '$' ? fmt$(v) : fmt === '%' ? `${Math.round(v)} %` : Math.round(v).toLocaleString('fr-CA'));
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 900);
+      el.textContent = f(to * (1 - (1 - k) ** 3));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+// Halo qui suit le doigt / la souris sur les tuiles
+document.addEventListener('pointermove', (e) => {
+  const t = e.target.closest?.('.tile, .card');
+  if (!t) return;
+  const r = t.getBoundingClientRect();
+  t.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  t.style.setProperty('--my', `${e.clientY - r.top}px`);
+});
 
 // ----- Calculs partagés -----
 const fmtK = (n) => {
@@ -424,7 +503,6 @@ let flowType = 'depense';
 let flowSel = null;
 let calMonth = null;
 let donutDays = 30;
-let askA = '';
 
 function flowPeriods() {
   const t = today();
@@ -485,133 +563,7 @@ function cardFlow() {
   </section>`;
 }
 
-function cardCal() {
-  const t = today();
-  const m = calMonth || t.slice(0, 7);
-  const [Y, M] = m.split('-').map(Number);
-  const first = new Date(Y, M - 1, 1);
-  const lead = (first.getDay() + 6) % 7;
-  const days = new Date(Y, M, 0).getDate();
-  const cells = [];
-  for (let i = 0; i < lead; i++) cells.push('<span></span>');
-  for (let d = 1; d <= days; d++) {
-    const iso = `${m}-${String(d).padStart(2, '0')}`;
-    const e = S.journal[iso];
-    const has = hasEntry(e);
-    const pc = prayerCount(e);
-    const cls = iso === t ? 'today' : iso > t ? 'fut' : has ? 'has' : 'miss';
-    const dot = pc === 5 ? 'dg' : pc >= 3 ? 'db' : pc >= 1 ? 'do' : '';
-    cells.push(`<button type="button" class="d ${cls}" data-act="calday" data-v="${iso}" aria-label="${longDate(iso)}">${d}${has ? `<i class="${dot}"></i>` : ''}</button>`);
-  }
-  const total = totalBalance();
-  const net30 = sumTx('revenu', addDays(t, -29), addDays(t, 1)) - sumTx('depense', addDays(t, -29), addDays(t, 1));
-  const before = total - net30;
-  const pct = before ? (net30 / Math.abs(before)) * 100 : null;
-  return `<section class="card a-cal">
-    <div class="calh">
-      <button type="button" class="sq" data-act="cal" data-v="-1" aria-label="Mois précédent">${icon('left', 17)}</button>
-      <b>${first.toLocaleDateString('fr-CA', { month: 'long', year: 'numeric' })}</b>
-      <button type="button" class="sq" data-act="cal" data-v="1" aria-label="Mois suivant">${icon('right', 17)}</button>
-    </div>
-    <div class="cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<span class="wd">${x}</span>`).join('')}${cells.join('')}</div>
-    <div class="legend"><span><i style="background:var(--green)"></i>5/5 prières</span><span><i style="background:var(--blue2)"></i>3–4</span><span><i style="background:var(--orange)"></i>1–2</span><span><i style="background:var(--hatch),var(--card2);border:1px solid var(--line2)"></i>rien noté</span></div>
-    <div class="calf">
-      <div><small>Solde total</small><b class="${total < 0 ? 'neg' : ''}">${fmt$(total)}</b></div>
-      ${pct == null ? '<span class="pill n">30 jours</span>' : `<span class="pill ${pct >= 0 ? 'g' : 'r'}">${icon(pct >= 0 ? 'up' : 'down', 12)}${pctTxt(pct)} · 30 j</span>`}
-    </div>
-  </section>`;
-}
-
-function summaryHTML() {
-  const t = today();
-  const w = last7();
-  const pr = w.reduce((s, d) => s + prayerCount(S.journal[d]), 0);
-  const streak = prayerStreak();
-  const m0 = t.slice(0, 8) + '01';
-  const spent = sumTx('depense', m0, addDays(t, 1));
-  const lm = new Date();
-  lm.setDate(1);
-  lm.setMonth(lm.getMonth() - 1);
-  const lm0 = isoDay(lm);
-  const lmSame = addDays(lm0, Number(t.slice(8)) - 1);
-  const spentLm = sumTx('depense', lm0, addDays(lmSame, 1));
-  const wo = w.filter((d) => S.journal[d]?.trained).length;
-  const sl = avg(w.map((d) => S.journal[d]?.sleep));
-  const next = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next))[0];
-  const parts = [];
-  parts.push(`Sur 7 jours : <b>${pr}/35 prières</b>${streak ? `, série de <b>${streak} jour${streak > 1 ? 's' : ''}</b> à 5/5` : ''}.`);
-  if (spent || spentLm)
-    parts.push(
-      `Dépenses du mois : <b>${fmt$(spent)}</b>${spentLm ? ` (${pctTxt(((spent - spentLm) / spentLm) * 100)} vs le mois dernier à la même date)` : ''}.`,
-    );
-  parts.push(`<b>${wo}</b> entraînement${wo > 1 ? 's' : ''}${sl !== '–' ? `, sommeil moyen <b>${String(sl).replace('.', ',')} h</b>` : ''}.`);
-  if (next) parts.push(`Prochain paiement : <b>${h(next.name)}</b> le ${shortDate(next.next).replace(/\.$/, '')}.`);
-  return parts.join(' ');
-}
-
-function answer(q) {
-  const n = norm(q);
-  const t = today();
-  const w = last7();
-  const m0 = t.slice(0, 8) + '01';
-  if (/gym|entrain|sport|muscu|seance|cardio/.test(n)) {
-    const wk = S.workouts.filter((x) => x.date >= addDays(t, -6));
-    const mo = S.workouts.filter((x) => x.date >= m0);
-    return `${w.filter((d) => S.journal[d]?.trained).length} jour(s) d'entraînement sur 7 jours, ${mo.length} séance(s) notée(s) ce mois-ci${wk.length ? `, ${wk.reduce((s, x) => s + (Number(x.minutes) || 0), 0)} min cette semaine` : ''}.`;
-  }
-  if (/depens|argent|budget|achat|coute|cout/.test(n)) {
-    const by = {};
-    for (const x of S.tx) if (x.type === 'depense' && x.date >= m0) by[x.category] = (by[x.category] || 0) + Number(x.amount);
-    const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
-    return `Ce mois-ci tu as dépensé ${fmt$(sumTx('depense', m0, addDays(t, 1)))} et reçu ${fmt$(sumTx('revenu', m0, addDays(t, 1)))}.${top ? ` Plus gros poste : ${catName(top[0])} (${fmt$(top[1])}).` : ''}`;
-  }
-  if (/solde|compte|banque/.test(n)) return `Solde total : ${fmt$(totalBalance())} sur ${S.accounts.length} compte(s).`;
-  if (/pri|salat|coran/.test(n)) {
-    const pr = w.reduce((s, d) => s + prayerCount(S.journal[d]), 0);
-    const qu = w.reduce((s, d) => s + (Number(S.journal[d]?.quran) || 0), 0);
-    return `${pr}/35 prières sur 7 jours (${Math.round((pr / 35) * 100)} %), série actuelle : ${prayerStreak()} jour(s) à 5/5. Coran : ${qu} min sur 7 jours.`;
-  }
-  if (/somm|dorm|nuit/.test(n)) return `Sommeil moyen sur 7 jours : ${String(avg(w.map((d) => S.journal[d]?.sleep))).replace('.', ',')} h, qualité moyenne ${String(avg(w.map((d) => S.journal[d]?.sleepQ))).replace('.', ',')}/5.`;
-  if (/habit/.test(n)) {
-    if (!S.habits.length) return "Tu n'as pas encore d'habitudes. Ajoute-les dans Réglages.";
-    return S.habits
-      .map((x) => `${x.name} : ${w.filter((d) => (S.journal[d]?.habits || []).includes(x.id)).length}/7`)
-      .join(' · ');
-  }
-  if (/poids|kg|maigr/.test(n)) {
-    const ws = [...S.weights].sort((a, b) => a.date.localeCompare(b.date));
-    const l = ws[ws.length - 1];
-    const p = ws.filter((x) => x.date <= addDays(t, -30)).pop();
-    return l ? `Dernière pesée : ${fmtN(l.kg)} kg le ${shortDate(l.date)}${p ? ` (${l.kg - p.kg > 0 ? '+' : ''}${fmtN(Math.round((l.kg - p.kg) * 10) / 10)} kg sur 30 jours)` : ''}.` : 'Aucune pesée notée.';
-  }
-  if (/tache|faire|retard/.test(n)) {
-    const late = S.tasks.filter((x) => !x.done && x.due && x.due < t).length;
-    const td = S.tasks.filter((x) => !x.done && x.due === t).length;
-    return `${td} tâche(s) pour aujourd'hui, ${late} en retard, ${S.tasks.filter((x) => !x.done).length} ouverte(s) au total.`;
-  }
-  return summaryHTML().replace(/<[^>]+>/g, '');
-}
-
-function cardSum() {
-  const w = last7();
-  const pr = w.reduce((s, d) => s + prayerCount(S.journal[d]), 0);
-  const prPct = Math.round((pr / 35) * 100);
-  const n = S.habits.length;
-  const hb = n ? Math.round((w.reduce((s, d) => s + habitsDone(S.journal[d]), 0) / (n * 7)) * 100) : null;
-  const badge = (p) => (p == null ? '<span class="pill n">—</span>' : p >= 80 ? '<span class="pill g">Excellent</span>' : p >= 50 ? '<span class="pill b">En route</span>' : '<span class="pill o">À relancer</span>');
-  return `<section class="card a-sum">
-    <div class="ch"><h2>Résumé</h2><div class="acts"><button type="button" class="sq" data-act="report" title="Bilan du mois" aria-label="Bilan du mois">${icon('expand', 16)}</button></div></div>
-    <p class="sumtxt">${summaryHTML()}</p>
-    <div class="minis">
-      <div class="mini"><small>Prières · 7 j</small><b>${prPct} %</b>${badge(prPct)}</div>
-      <div class="mini"><small>Habitudes · 7 j</small><b>${hb == null ? '–' : hb + ' %'}</b>${badge(hb)}</div>
-    </div>
-    <form class="ask" data-form="ask"><input name="q" placeholder="Pose une question… (dépenses, prières, sommeil)" autocomplete="off" enterkeyhint="send"><button type="submit" aria-label="Demander">${icon('send', 17)}</button></form>
-    ${askA ? `<div class="answer">${h(askA)}</div>` : `<div class="chipsq">${['Mes dépenses', 'Mes prières', 'Mon sommeil', 'Gym'].map((x) => `<button type="button" data-act="askq" data-v="${x}">${x}</button>`).join('')}</div>`}
-  </section>`;
-}
-
-const DONUT_COLORS = ['#5B8DEF', '#A78BFA', '#4ADE80', '#F5A524', '#5E5E68'];
+const DONUT_COLORS = ['var(--c1)', 'var(--c4)', 'var(--c2)', 'var(--c3)', 'var(--dim)'];
 function cardDonut() {
   const t = today();
   const from = addDays(t, -(donutDays - 1));
@@ -654,38 +606,92 @@ function cardDonut() {
   </section>`;
 }
 
-function cardPay() {
-  const t = today();
-  const sc = discipline();
-  const N = 34;
-  const on = Math.round((sc / 100) * N);
-  const due = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next)).slice(0, 4);
-  const st = (r) =>
-    r.next < t ? '<span class="pill r">En retard</span>' : r.next <= addDays(t, 3) ? '<span class="pill o">Bientôt</span>' : '<span class="pill g">Prévu</span>';
-  return `<section class="card a-pay">
-    <div class="ch"><h2>Paiements à venir</h2><div class="acts"><button type="button" class="sq" data-act="rec-new" title="Ajouter" aria-label="Ajouter un paiement">${icon('plus', 17)}</button></div></div>
-    <div class="score"><div class="top"><small>Score de discipline · 7 j (prières + habitudes)</small><b>${sc} %</b></div>
-      <div class="ticks">${Array.from({ length: N }, (_, i) => `<i class="${i < on ? 'on' : ''} ${i < on && i >= on - 3 ? 'hi' : ''}"></i>`).join('')}</div></div>
-    <div class="pays">${
-      due.length
-        ? due
-            .map(
-              (r) => `<div class="pay"><span class="pav">${h((r.name || '?').slice(0, 1).toUpperCase())}</span>
-        <div class="pl" data-act="rec-edit" data-v="${r.id}"><b>${h(r.name)}</b><small>${shortDate(r.next)} · ${h(freqLabel[r.freq] || '')}</small></div>
-        <div class="amt">${fmt$(r.amount)}<br>${r.next <= t ? `<button type="button" class="pill b" style="border:0" data-act="rec-pay" data-v="${r.id}">Payer</button>` : st(r)}</div></div>`,
-            )
-            .join('')
-        : '<div class="empty" style="border-top:1px solid var(--line);padding-top:12px">Ajoute ton loyer, tes abonnements, tes assurances…</div>'
-    }</div>
-    ${S.recurring.length > 4 || S.recurring.length ? `<div class="more"><button type="button" data-act="go" data-v="argent">Voir tout</button></div>` : ''}
-  </section>`;
+function dayScore(d) {
+  const e = S.journal[d] || {};
+  const parts = [prayerCount(e) / 5, Math.min(1, (e.water || 0) / (S.settings.waterGoal || 2000)), e.trained ? 1 : 0];
+  if (S.habits.length) parts.push(habitsDone(e) / S.habits.length);
+  return Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 100);
 }
-
+function calMini() {
+  const t = today();
+  const m = calMonth || t.slice(0, 7);
+  const [Y, M] = m.split('-').map(Number);
+  const first = new Date(Y, M - 1, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const days = new Date(Y, M, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span></span>');
+  for (let d = 1; d <= days; d++) {
+    const iso = `${m}-${String(d).padStart(2, '0')}`;
+    const s = iso > t ? 0 : dayScore(iso);
+    cells.push(
+      `<button type="button" class="hm ${iso === t ? 'today' : ''} ${iso > t ? 'fut' : ''}" style="--s:${s}" data-act="calday" data-v="${iso}" aria-label="${longDate(iso)} : ${s} %">${d}</button>`,
+    );
+  }
+  return `<div class="tile span2 calt">
+    <div class="tl-top"><span class="tl-h">${cap(first.toLocaleDateString('fr-CA', { month: 'long', year: 'numeric' }))}</span>
+      <span class="navs"><button type="button" class="sq" data-act="cal" data-v="-1" aria-label="Mois précédent">${icon('left', 16)}</button><button type="button" class="sq" data-act="cal" data-v="1" aria-label="Mois suivant">${icon('right', 16)}</button></span></div>
+    <div class="hmap">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<span class="wd">${x}</span>`).join('')}${cells.join('')}</div>
+  </div>`;
+}
 function viewAccueil() {
-  const name = (S.settings.name || '').trim();
-  const hr = new Date().getHours();
-  setTitle("Vue d'ensemble", `${hr < 12 ? 'Bonjour' : hr < 18 ? 'Bon après-midi' : 'Bonsoir'}${name ? ' ' + name : ''} · ${longDate(today())}`);
-  return `${installCard()}<div class="dash">${cardFlow()}${cardCal()}${cardSum()}${cardDonut()}${cardPay()}</div>`;
+  const t = today();
+  const e = S.journal[t] || {};
+  setTitle(cap(longDate(t)));
+  const goal = S.settings.waterGoal || 2000;
+  const water = e.water || 0;
+  const wp = Math.min(100, Math.round((water / goal) * 100));
+  const pc = prayerCount(e);
+  const nH = S.habits.length;
+  const sc = dayScore(t);
+  const R = 42;
+  const C = 2 * Math.PI * R;
+  const sp = (e.sports || []).map((k) => SPORTS.find((s) => s[0] === k)?.[2] || '').join('');
+  const total = totalBalance();
+  const days7 = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6));
+  const spend = days7.map((d) => sumTx('depense', d, addDays(d, 1)));
+  const spMax = Math.max(1, ...spend);
+  const next = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next))[0];
+  const due = S.tasks.filter((x) => !x.done && x.due && x.due <= t).length;
+  return `${installCard()}<div class="bento">
+    <div class="tile hero beam span2" data-act="go" data-v="jour" role="button" tabindex="0">
+      <div class="ringbig"><svg viewBox="0 0 100 100"><circle class="rbg" cx="50" cy="50" r="${R}"/><circle class="rfg" cx="50" cy="50" r="${R}" stroke-dasharray="${C}" data-ak="day-ring" data-ap="stroke-dashoffset" style="stroke-dashoffset:${C * (1 - sc / 100)}"/></svg>
+        <div><b data-count="${sc}" data-fmt="%">${sc} %</b><small>aujourd'hui</small></div></div>
+      <ul class="lg2">
+        <li><i style="background:var(--c1)"></i>Prières<b>${pc}/5</b></li>
+        <li><i style="background:var(--c2)"></i>Eau<b>${wp} %</b></li>
+        <li><i style="background:var(--c3)"></i>Sport<b>${sp || (e.trained ? '✓' : '—')}</b></li>
+        ${nH ? `<li><i style="background:var(--c4)"></i>Habitudes<b>${habitsDone(e)}/${nH}</b></li>` : ''}
+      </ul>
+    </div>
+    <div class="tile" data-act="go" data-v="jour" role="button" tabindex="0">
+      <span class="tl-h">Prières</span>
+      <b class="tl-v">${pc}<small>/5</small></b>
+      <div class="dots5">${PRAYERS.map(([k]) => `<i class="${e[k] ? 'on' : ''}"></i>`).join('')}</div>
+    </div>
+    <div class="tile watert" data-act="go" data-v="jour" role="button" tabindex="0">
+      <div class="minig"><div class="fill" data-ak="home-water" data-ap="height" style="height:${wp}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div></div>
+      <span class="tl-h">Eau</span>
+      <b class="tl-v">${fmtN(water / 1000)}<small> L</small></b>
+      <button type="button" class="plus" data-act="water-today" data-v="250" aria-label="Ajouter un verre">${icon('plus', 18)}</button>
+    </div>
+    <div class="tile span2 moneyt" data-act="go" data-v="argent" role="button" tabindex="0">
+      <div><span class="tl-h">Solde</span><b class="tl-v ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</b><small class="tl-s">7 jours : −${fmt$(spend.reduce((a, b) => a + b, 0))}</small></div>
+      <div class="spark">${spend
+        .map((v, i) => `<span><i style="height:${Math.max(6, (v / spMax) * 100)}%" class="${i === 6 ? 'on' : ''}"></i><small>${new Date(days7[i] + 'T12:00').toLocaleDateString('fr-CA', { weekday: 'narrow' })}</small></span>`)
+        .join('')}</div>
+    </div>
+    <div class="tile" data-act="go" data-v="argent" role="button" tabindex="0">
+      <span class="tl-h">Prochain paiement</span>
+      ${next ? `<b class="tl-m">${h(next.name)}</b><small class="tl-s">${fmt$(next.amount)} · ${shortDate(next.next)}</small>${next.next < t ? '<span class="pill r">En retard</span>' : next.next <= addDays(t, 3) ? '<span class="pill o">Bientôt</span>' : '<span class="pill g">Prévu</span>'}` : '<small class="tl-s">Aucun</small>'}
+    </div>
+    <div class="tile" data-act="go" data-v="objectifs" role="button" tabindex="0">
+      <span class="tl-h">Tâches</span>
+      <b class="tl-v">${due}</b>
+      <small class="tl-s">${due ? "pour aujourd'hui" : 'Rien à faire 🎉'}</small>
+    </div>
+    ${calMini()}
+  </div>`;
 }
 
 // ----- Installation sur l'écran d'accueil -----
@@ -699,111 +705,11 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 function installCard() {
   if (isStandalone() || S.settings.installHidden) return '';
-  let how;
-  if (isIOS)
-    how = `<ol class="steps"><li>Dans <b>Safari</b>, touche <b>•••</b> à droite de la barre d'adresse, puis <b>Partager</b>.</li><li>Touche <b>Voir plus</b> si besoin, puis <b>« Sur l'écran d'accueil »</b>.</li><li>Garde l'option <b>app web</b> activée, puis touche <b>Ajouter</b>.</li><li>Ouvre LIFE OS depuis la nouvelle icône, puis touche <b>Restaurer</b> avec ta sauvegarde.</li></ol>
-      <div class="note">L'app installée a son propre coffre, séparé de Safari : touche d'abord <b>Sauvegarder</b> ici pour emporter tes données.</div>`;
-  else if (installEvt) how = `<div class="muted" style="font-size:14px">Un clic et LIFE OS s'ouvre comme une vraie app, avec ses données.</div>`;
-  else
-    how = `<div class="muted" style="font-size:14px">Chrome ou Edge : clique l'icône d'installation à droite de la barre d'adresse. Safari sur Mac : menu <b>Fichier → Ajouter au Dock</b>.</div>`;
-  return `<section class="card install">
-    <div class="ch"><h2>Installe LIFE OS comme une app</h2><button type="button" class="sq" data-act="install-hide" aria-label="Masquer">✕</button></div>
-    <div class="muted" style="font-size:14px;margin-bottom:6px">Une icône sur ton écran, plus besoin de chercher le lien. Elle se met à jour toute seule à chaque ouverture.</div>
-    ${how}
-    <div class="btns">${installEvt ? '<button type="button" class="btn" data-act="install">Installer l\'app</button>' : '<button type="button" class="btn" data-act="export">Sauvegarder mes données</button>'}<button type="button" class="btn light" data-act="install-hide">Plus tard</button></div>
-  </section>`;
+  const how = isIOS ? '••• → Partager → Sur l\'écran d\'accueil' : installEvt ? 'Un clic et c\'est fait' : 'Icône d\'installation dans la barre d\'adresse';
+  return `<div class="install"><span class="ii">📲</span><div class="it"><b>Installer l'app</b><small>${how}</small></div>${installEvt ? '<button type="button" class="add" data-act="install">Installer</button>' : ''}<button type="button" class="sq" data-act="install-hide" aria-label="Masquer">${icon('close', 14)}</button></div>`;
 }
 
-function report() {
-  const t = today();
-  const m0 = t.slice(0, 8) + '01';
-  const days = Array.from({ length: Number(t.slice(8)) }, (_, i) => addDays(m0, i));
-  const inc = sumTx('revenu', m0, addDays(t, 1));
-  const out = sumTx('depense', m0, addDays(t, 1));
-  const pr = days.reduce((s, d) => s + prayerCount(S.journal[d]), 0);
-  const by = {};
-  for (const x of S.tx) if (x.type === 'depense' && x.date >= m0) by[x.category] = (by[x.category] || 0) + Number(x.amount);
-  const tops = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  info(
-    `Bilan de ${new Date().toLocaleDateString('fr-CA', { month: 'long' })}`,
-    `<div class="rep">
-      <div><small>Revenus</small><b class="pos">${fmt$(inc)}</b></div>
-      <div><small>Dépenses</small><b class="neg">${fmt$(out)}</b></div>
-      <div><small>Solde du mois</small><b>${fmt$(inc - out)}</b></div>
-      <div><small>Prières</small><b>${Math.round((pr / (days.length * 5)) * 100)} %</b></div>
-      <div><small>Jours entraînés</small><b>${days.filter((d) => S.journal[d]?.trained).length}/${days.length}</b></div>
-      <div><small>Sommeil moyen</small><b>${String(avg(days.map((d) => S.journal[d]?.sleep))).replace('.', ',')} h</b></div>
-      <div><small>Discipline</small><b>${discipline(days)} %</b></div>
-      <div><small>Tâches faites</small><b>${S.tasks.filter((x) => x.done).length}</b></div>
-    </div>
-    ${tops.length ? `<div class="f"><label>Plus gros postes</label></div>${tops.map(([k, v]) => `<div class="row"><div class="l"><div>${h(catName(k))}</div></div><div class="r">${fmt$(v)}</div></div>`).join('')}` : ''}`,
-  );
-}
-
-// ----- Recherche & alertes -----
-const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-let qItems = [];
-function searchItems(q) {
-  const n = norm(q).trim();
-  if (n.length < 2) return [];
-  const r = [];
-  const has = (...xs) => xs.some((x) => norm(x).includes(n));
-  for (const t of [...S.tx].sort((a, b) => b.date.localeCompare(a.date))) {
-    const c = catName(t.category);
-    if (has(t.note, c, typeLabel[t.type]))
-      r.push({ kind: 'Argent', label: t.note || c, sub: `${shortDate(t.date)} · ${fmt$(t.amount)}`, run: () => forms.tx(t) });
-  }
-  for (const t of S.tasks) if (has(t.title)) r.push({ kind: 'Tâche', label: t.title, sub: t.due ? shortDate(t.due) : 'sans date', run: () => forms.task(t) });
-  for (const g of S.goals) if (has(g.title)) r.push({ kind: 'Objectif', label: g.title, sub: `${fmtN(goalCurrent(g))} / ${fmtN(g.target)} ${g.unit || ''}`, run: () => forms.goal(g) });
-  for (const a of S.accounts) if (has(a.name)) r.push({ kind: 'Compte', label: a.name, sub: fmt$(balance(a.id)), run: () => forms.acc(a) });
-  for (const x of S.recurring) if (has(x.name)) r.push({ kind: 'Paiement', label: x.name, sub: `${shortDate(x.next)} · ${fmt$(x.amount)}`, run: () => forms.rec(x) });
-  for (const d of Object.keys(S.journal).sort().reverse()) {
-    const e = S.journal[d];
-    const f = ['priority', 'win', 'improve', 'note', 'foodNote'].find((k) => e[k] && norm(e[k]).includes(n));
-    if (f)
-      r.push({
-        kind: 'Journal',
-        label: e[f],
-        sub: longDate(d),
-        run: () => {
-          day = d;
-          go('jour');
-        },
-      });
-  }
-  return r.slice(0, 14);
-}
-function drawSearch() {
-  const q = $('#q').value;
-  const box = $('#qres');
-  if (norm(q).trim().length < 2) return box.classList.add('hidden');
-  qItems = searchItems(q);
-  box.innerHTML = qItems.length
-    ? qItems.map((x, i) => `<button type="button" data-i="${i}"><span class="pl"><b>${h(x.label)}</b><small>${h(x.sub)}</small></span><span class="kind">${x.kind}</span></button>`).join('')
-    : '<div class="none">Aucun résultat.</div>';
-  box.classList.remove('hidden');
-}
-$('#q').addEventListener('input', drawSearch);
-$('#q').addEventListener('focus', drawSearch);
-$('#q').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    e.target.value = '';
-    $('#qres').classList.add('hidden');
-  }
-  if (e.key === 'Enter' && qItems[0] && !$('#qres').classList.contains('hidden')) {
-    e.preventDefault();
-    $('#qres button')?.click();
-  }
-});
-$('#qres').addEventListener('click', (e) => {
-  const i = e.target.closest('button')?.dataset.i;
-  if (i == null) return;
-  $('#qres').classList.add('hidden');
-  $('#q').value = '';
-  $('#q').blur();
-  qItems[Number(i)].run();
-});
-
+// ----- Alertes -----
 function alerts() {
   const t = today();
   const a = [];
@@ -840,10 +746,8 @@ $('#notes').addEventListener('click', (e) => {
   noteItems[Number(i)].run();
 });
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('#searchBox')) $('#qres').classList.add('hidden');
   if (!e.target.closest('#notes,#bell')) $('#notes').classList.add('hidden');
 });
-$('#me').addEventListener('click', () => go('reglages'));
 
 // ----- Journal -----
 const J = (d = day) => (S.journal[d] ||= {});
@@ -869,87 +773,6 @@ function prayerStreak() {
   return n;
 }
 
-function viewJour() {
-  const e = J();
-  const isToday = day === today();
-  setTitle(isToday ? "Aujourd'hui" : 'Journal', longDate(day));
-  const pc = prayerCount(e);
-  const week = Array.from({ length: 7 }, (_, i) => addDays(day, i - 6));
-  const water = e.water || 0;
-  const goal = S.settings.waterGoal || 2000;
-  const sports = e.sports || [];
-  return `
-  <div class="datebar">
-    <button type="button" data-act="day" data-v="-1">‹</button>
-    <input type="date" id="dayPick" value="${day}">
-    <button type="button" data-act="day" data-v="1">›</button>
-  </div>
-
-  <div class="card">
-    <h2>Prières <small>${pc}/5</small></h2>
-    <div class="prayers">${PRAYERS.map(
-      ([k, n, ic]) => `<button type="button" data-act="tog" data-f="${k}" class="${e[k] ? 'on' : ''}"><i>${ic}</i>${n}</button>`,
-    ).join('')}</div>
-    <div class="field" style="margin-top:8px"><label>📖 Coran (min)</label>${numIn('quran', e.quran, '1')}</div>
-  </div>
-
-  <div class="card">
-    <h2>Matin</h2>
-    <div class="field"><label>Humeur</label>${seg('mood', e.mood)}</div>
-    <div class="field"><label>Sommeil (h)</label>${numIn('sleep', e.sleep, '0.25')}</div>
-    <div class="field"><label>Qualité du sommeil</label>${seg('sleepQ', e.sleepQ)}</div>
-    <div class="field wide"><label>Priorité du jour</label>${txtIn('priority', e.priority, 'La chose la plus importante')}</div>
-  </div>
-
-  <div class="card">
-    <h2>Sport <small>${sports.length ? sports.map((k) => SPORTS.find((x) => x[0] === k)?.[1] || k).join(' + ') : e.trained ? 'fait' : 'pas encore'}</small></h2>
-    <div class="q">Quel exercice as-tu fait ${isToday ? "aujourd'hui" : 'ce jour-là'} ?</div>
-    <div class="sports">${SPORTS.map(
-      ([k, l, ic]) => `<button type="button" data-act="sport" data-v="${k}" class="${sports.includes(k) ? 'on' : ''}"><i>${ic}</i>${l}</button>`,
-    ).join('')}</div>
-    ${sports.length || e.trained ? `<div class="field" style="margin-top:10px"><label>Durée (min)</label>${numIn('cardio', e.cardio, '1')}</div>` : '<div class="hint2">Touche un ou plusieurs sports. Rien aujourd\'hui ? Laisse vide.</div>'}
-  </div>
-
-  ${waterCard(water, goal)}
-
-  <div class="card">
-    <h2>Corps</h2>
-    <div class="field"><label>Alimentation</label>${seg('food', e.food)}</div>
-    ${e.food && e.food <= 2 ? `<div class="field wide"><label>Ce qui a coincé</label>${txtIn('foodNote', e.foodNote)}</div>` : ''}
-    <div class="field"><label>Écrans coupés 30 min avant</label>${sw('screens', e.screens)}</div>
-  </div>
-
-  <div class="card">
-    <h2>Habitudes <small>${(e.habits || []).filter((id) => S.habits.some((x) => x.id === id)).length}/${S.habits.length}</small></h2>
-    ${S.habits.length ? `<div class="chips">${S.habits
-      .map((x) => `<button type="button" class="chip ${(e.habits || []).includes(x.id) ? 'on' : ''}" data-act="habit" data-v="${x.id}">${h(x.name)}</button>`)
-      .join('')}</div>` : '<div class="empty">Ajoute tes habitudes dans Réglages.</div>'}
-  </div>
-
-  <div class="card">
-    <h2>Soir</h2>
-    <div class="field"><label>Heures de travail</label>${numIn('work', e.work, '0.25')}</div>
-    ${(e.work || 0) >= 0.5 ? `<div class="field"><label>Concentration</label>${seg('focus', e.focus)}</div>` : ''}
-    <div class="field wide"><label>Réussite du jour</label>${txtIn('win', e.win)}</div>
-    <div class="field wide"><label>À améliorer demain</label>${txtIn('improve', e.improve)}</div>
-    <div class="field wide"><label>Note</label><textarea data-j="note">${h(e.note)}</textarea></div>
-  </div>
-
-  <div class="card">
-    <h2>Cette semaine</h2>
-    <div class="week">${week
-      .map((d) => {
-        const c = prayerCount(S.journal[d]);
-        return `<div><i class="${c === 5 ? 'full' : c ? 'part' : ''}">${c || ''}</i>${new Date(d + 'T12:00').toLocaleDateString('fr-CA', { weekday: 'narrow' })}</div>`;
-      })
-      .join('')}</div>
-    <div class="stats" style="margin-top:10px">
-      <div class="stat"><b>${prayerStreak()}</b><span>jours 5/5 d'affilée</span></div>
-      <div class="stat"><b>${avg(week.map((d) => S.journal[d]?.sleep))}</b><span>sommeil moyen (h)</span></div>
-      <div class="stat"><b>${week.filter((d) => S.journal[d]?.trained).length}</b><span>entraînements</span></div>
-    </div>
-  </div>`;
-}
 const SPORTS = [
   ['gym', 'Gym', '🏋️'],
   ['course', 'Course', '🏃'],
@@ -992,6 +815,167 @@ function avg(arr) {
   return v.length ? (v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) : '–';
 }
 
+const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
+const MOOD_TXT = ['Difficile', 'Bof', 'Neutre', 'Bien', 'Super'];
+let panel = null;
+function viewJour() {
+  const e = J();
+  const t = today();
+  setTitle(day === t ? "Aujourd'hui" : cap(longDate(day)));
+  const pc = prayerCount(e);
+  const goal = S.settings.waterGoal || 2000;
+  const water = e.water || 0;
+  const wp = Math.min(100, (water / goal) * 100);
+  const sports = e.sports || [];
+  const w0 = mondayOf(day);
+  const week = Array.from({ length: 7 }, (_, i) => addDays(w0, i));
+  const sel = week.indexOf(day);
+  const nH = S.habits.length;
+  const hd = habitsDone(e);
+  const soir = ['work', 'win', 'improve', 'note', 'food', 'screens'].filter((k) => e[k] != null && e[k] !== '' && e[k] !== false).length;
+  return `
+  <div class="wk">
+    <button type="button" class="sq" data-act="day" data-v="-7" aria-label="Semaine précédente">${icon('left', 16)}</button>
+    <div class="wkd">
+      <span class="wind" data-ak="wk-ind" data-ap="transform" style="transform:translateX(${sel * 100}%)"></span>
+      ${week
+        .map(
+          (d) => `<button type="button" data-act="pick" data-v="${d}" class="${d === day ? 'on' : ''} ${d === t ? 'today' : ''} ${d > t ? 'fut' : ''}">
+        <small>${new Date(d + 'T12:00').toLocaleDateString('fr-CA', { weekday: 'narrow' })}</small><b>${Number(d.slice(8))}</b><i style="--s:${d > t ? 0 : dayScore(d)}"></i></button>`,
+        )
+        .join('')}
+    </div>
+    <button type="button" class="sq" data-act="day" data-v="7" aria-label="Semaine suivante">${icon('right', 16)}</button>
+  </div>
+
+  <div class="bento jb">
+    <div class="tile span2 prt">
+      <div class="tl-top"><span class="tl-h">Prières</span><b class="tl-n">${pc}/5</b></div>
+      <div class="prs">${PRAYERS.map(
+        ([k, n, ic]) => `<button type="button" data-act="tog" data-f="${k}" class="${e[k] ? 'on' : ''}"><span>${ic}</span><small>${n}</small></button>`,
+      ).join('')}</div>
+    </div>
+
+    <div class="tile tall watert" data-act="open" data-v="eau" role="button" tabindex="0">
+      <div class="minig"><div class="fill" data-ak="jour-water" data-ap="height" style="height:${wp}%"><svg class="wave" viewBox="0 0 240 14" preserveAspectRatio="none"><path d="M0 7 Q15 0 30 7 T60 7 T90 7 T120 7 T150 7 T180 7 T210 7 T240 7 V14 H0z"/></svg></div></div>
+      <span class="tl-h">Eau</span>
+      <b class="tl-v">${fmtN(water / 1000)}<small> L</small></b>
+      <small class="tl-s">sur ${fmtN(goal / 1000)} L</small>
+      <button type="button" class="plus" data-act="water" data-v="250" aria-label="Ajouter un verre">${icon('plus', 18)}</button>
+    </div>
+
+    <div class="tile" data-act="open" data-v="sport" role="button" tabindex="0">
+      <span class="tl-h">Sport</span>
+      <div class="tl-emo">${sports.length ? sports.map((k) => SPORTS.find((s) => s[0] === k)?.[2] || '').join('') : e.trained ? '✅' : '<span class="ghost">＋</span>'}</div>
+      <small class="tl-s">${sports.length ? sports.map((k) => SPORTS.find((s) => s[0] === k)?.[1]).join(' + ') + (e.cardio ? ` · ${e.cardio} min` : '') : 'Quel sport ?'}</small>
+    </div>
+
+    <div class="tile" data-act="open" data-v="sommeil" role="button" tabindex="0">
+      <span class="tl-h">Sommeil</span>
+      <b class="tl-v">${e.sleep != null ? fmtN(e.sleep) : '–'}<small> h</small></b>
+      <div class="q5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= (e.sleepQ || 0) ? 'on' : ''}"></i>`).join('')}</div>
+    </div>
+
+    <div class="tile" data-act="open" data-v="humeur" role="button" tabindex="0">
+      <span class="tl-h">Humeur</span>
+      <div class="tl-emo">${e.mood ? MOODS[e.mood - 1] : '<span class="ghost">🙂</span>'}</div>
+      <small class="tl-s">${e.mood ? MOOD_TXT[e.mood - 1] : 'Comment ça va ?'}</small>
+    </div>
+
+    <div class="tile" data-act="open" data-v="coran" role="button" tabindex="0">
+      <span class="tl-h">Coran</span>
+      <b class="tl-v">${e.quran || 0}<small> min</small></b>
+      <button type="button" class="plus" data-act="inc" data-f="quran" data-v="5" aria-label="Ajouter 5 minutes">+5</button>
+    </div>
+
+    <div class="tile span2 habt">
+      <div class="tl-top"><span class="tl-h">Habitudes</span><b class="tl-n">${hd}/${nH}</b></div>
+      <div class="hbar"><i data-ak="hab" data-ap="width" style="width:${nH ? (hd / nH) * 100 : 0}%"></i></div>
+      ${nH ? `<div class="chips">${S.habits.map((x) => `<button type="button" class="chip ${(e.habits || []).includes(x.id) ? 'on' : ''}" data-act="habit" data-v="${x.id}">${h(x.name)}</button>`).join('')}</div>` : '<small class="tl-s">Ajoute tes habitudes dans Réglages.</small>'}
+    </div>
+
+    <div class="tile span2" data-act="open" data-v="priorite" role="button" tabindex="0">
+      <span class="tl-h">Priorité du jour</span>
+      <p class="tl-p">${e.priority ? h(e.priority) : '<span class="ghost">Touche pour l\'écrire</span>'}</p>
+    </div>
+
+    <div class="tile span2 soirt" data-act="open" data-v="soir" role="button" tabindex="0">
+      <div class="tl-top"><span class="tl-h">Bilan du soir</span><b class="tl-n">${soir}/6</b></div>
+      <p class="tl-p">${e.win ? '🏆 ' + h(e.win) : '<span class="ghost">Travail, réussite, note…</span>'}</p>
+    </div>
+  </div>`;
+}
+
+function panelHTML(p) {
+  const e = J();
+  const head = (t) => `<div class="ph"><h3>${t}</h3><button type="button" class="sq" data-sheet="cancel" aria-label="Fermer">${icon('close', 16)}</button></div>`;
+  const stepper = (f, val, stepv, unit) =>
+    `<div class="stepper"><button type="button" data-act="inc" data-f="${f}" data-v="${-stepv}" aria-label="Moins">−</button><b>${val != null ? fmtN(val) : '–'}<small> ${unit}</small></b><button type="button" data-act="inc" data-f="${f}" data-v="${stepv}" aria-label="Plus">+</button></div>`;
+  if (p === 'eau') return head('Eau') + waterCard(e.water || 0, S.settings.waterGoal || 2000);
+  if (p === 'sport') {
+    const sp = e.sports || [];
+    return (
+      head('Quel sport ?') +
+      `<div class="sports">${SPORTS.map(([k, l, ic]) => `<button type="button" data-act="sport" data-v="${k}" class="${sp.includes(k) ? 'on' : ''}"><i>${ic}</i>${l}</button>`).join('')}</div>` +
+      (sp.length || e.trained ? `<div class="plabel">Durée</div>${stepper('cardio', e.cardio || 0, 15, 'min')}` : '')
+    );
+  }
+  if (p === 'sommeil') return head('Sommeil') + stepper('sleep', e.sleep, 0.5, 'h') + `<div class="plabel">Qualité</div>${seg('sleepQ', e.sleepQ)}`;
+  if (p === 'humeur')
+    return head('Humeur') + `<div class="moods">${MOODS.map((m, i) => `<button type="button" data-act="seg" data-f="mood" data-v="${i + 1}" class="${e.mood === i + 1 ? 'on' : ''}"><span>${m}</span><small>${MOOD_TXT[i]}</small></button>`).join('')}</div>`;
+  if (p === 'coran') return head('Coran') + stepper('quran', e.quran || 0, 5, 'min');
+  if (p === 'priorite') return head('Priorité du jour') + `<input class="bigin" type="text" data-j="priority" value="${h(e.priority)}" placeholder="La chose la plus importante" autocomplete="off">`;
+  if (p === 'soir')
+    return (
+      head('Bilan du soir') +
+      `<div class="plabel">Travail</div>${stepper('work', e.work || 0, 0.5, 'h')}
+      ${(e.work || 0) >= 0.5 ? `<div class="plabel">Concentration</div>${seg('focus', e.focus)}` : ''}
+      <div class="plabel">Alimentation</div>${seg('food', e.food)}
+      <div class="prow"><span>Écrans coupés 30 min avant</span>${sw('screens', e.screens)}</div>
+      <div class="plabel">Réussite du jour</div><input class="bigin" type="text" data-j="win" value="${h(e.win)}" autocomplete="off">
+      <div class="plabel">À améliorer demain</div><input class="bigin" type="text" data-j="improve" value="${h(e.improve)}" autocomplete="off">
+      <div class="plabel">Note</div><textarea class="bigin" data-j="note">${h(e.note)}</textarea>`
+    );
+  return head('');
+}
+function openPanel(p, fromEl) {
+  panel = p;
+  const d = $('#sheet');
+  const f = $('#sheetForm');
+  f.onsubmit = (ev) => ev.preventDefault();
+  f.onclick = (ev) => {
+    if (ev.target.closest('[data-sheet=cancel]')) closeSheet();
+  };
+  f.innerHTML = panelHTML(p);
+  d.classList.add('panel');
+  d.showModal();
+  if (!fromEl || reduced()) return;
+  // Animation « partagée » : la fenêtre naît de la tuile touchée.
+  const a = fromEl.getBoundingClientRect();
+  const b = d.getBoundingClientRect();
+  d.animate(
+    [
+      { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`, borderRadius: '22px', opacity: 0.5 },
+      { transform: 'none', opacity: 1 },
+    ],
+    { duration: 460, easing: 'cubic-bezier(.2,.9,.15,1)' },
+  );
+  f.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 140, easing: 'ease-out', fill: 'backwards' });
+}
+function closeSheet() {
+  const d = $('#sheet');
+  if (!d.open) return;
+  if (reduced()) return d.close();
+  d.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(48px)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(.4,0,1,1)' }).onfinish = () => d.close();
+}
+$('#sheet').addEventListener('close', () => {
+  panel = null;
+  $('#sheet').classList.remove('panel');
+});
+$('#sheet').addEventListener('click', (e) => {
+  if (e.target === $('#sheet')) closeSheet();
+});
+
 // ----- Argent -----
 function balance(accId) {
   const a = S.accounts.find((x) => x.id === accId);
@@ -1010,7 +994,7 @@ function balance(accId) {
 const monthKey = (iso) => iso.slice(0, 7);
 function viewArgent() {
   const m = monthKey(today());
-  setTitle('Argent', new Date().toLocaleDateString('fr-CA', { month: 'long', year: 'numeric' }));
+  setTitle('Argent');
   const total = S.accounts.reduce((s, a) => s + balance(a.id), 0);
   const monthTx = S.tx.filter((t) => monthKey(t.date) === m);
   const spent = monthTx.filter((t) => t.type === 'depense').reduce((s, t) => s + Number(t.amount), 0);
@@ -1019,15 +1003,14 @@ function viewArgent() {
   const recent = [...S.tx].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 30);
   const due = [...S.recurring].sort((a, b) => a.next.localeCompare(b.next));
   return `
-  <div class="card">
-    <div class="muted">Solde total</div>
-    <div class="big ${total < 0 ? 'neg' : ''}">${fmt$(total)}</div>
-    <div class="stats" style="margin-top:10px;grid-template-columns:1fr 1fr">
-      <div class="stat"><b class="pos">${fmt$(earned)}</b><span>entrées ce mois</span></div>
-      <div class="stat"><b class="neg">${fmt$(spent)}</b><span>dépenses ce mois</span></div>
-    </div>
-    <button type="button" class="btn" style="margin-top:12px" data-act="tx-new">＋ Nouvelle transaction</button>
+  <div class="card mhero beam">
+    <span class="eyebrow">Solde total</span>
+    <div class="big ${total < 0 ? 'neg' : ''}" data-count="${total}" data-fmt="$">${fmt$(total)}</div>
+    <div class="mrow"><span class="pill g">+ ${fmt$(earned)}</span><span class="pill r">− ${fmt$(spent)}</span><span class="muted">ce mois</span></div>
+    <button type="button" class="btn" data-act="tx-new">${icon('plus', 16)} Transaction</button>
   </div>
+  ${cardFlow()}
+  ${cardDonut()}
 
   <div class="card">
     <h2>Comptes <button type="button" class="add" data-act="acc-new">＋</button></h2>
@@ -1126,20 +1109,12 @@ function viewSante() {
   const imported = S.workouts.filter((x) => x.ext).length;
   return `
   <div class="card watchc">
-    <h2>Ta montre <small>COROS · Garmin</small></h2>
-    <div class="muted" style="font-size:14px">Importe tes activités : sport, durée, distance, cardio, calories. Le fichier est lu dans ton appareil, rien n'est envoyé.</div>
-    <button type="button" class="btn" style="margin-top:12px" data-act="watch-import">Importer des fichiers de ma montre</button>
-    <div class="hint2">Formats acceptés : .fit, .gpx, .tcx, .csv ou .zip. Tu peux en choisir plusieurs d'un coup. Les doublons sont ignorés.${imported ? ` · ${imported} activité${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}` : ''}</div>
-    <details class="how"><summary>COROS : comment récupérer tes fichiers</summary><ol class="steps">
-      <li>Dans l'app <b>COROS</b>, ouvre une activité.</li>
-      <li>Touche le bouton de <b>partage / export</b> en haut à droite et choisis le format <b>.fit</b>.</li>
-      <li>Enregistre-le dans <b>Fichiers</b>, puis importe-le ici.</li>
-      <li>Pour tout ton historique : sur ordi, <b>training.coros.com</b> → liste d'activités → exporter.</li></ol></details>
-    <details class="how"><summary>Garmin : comment récupérer tes fichiers</summary><ol class="steps">
-      <li>Sur <b>connect.garmin.com</b>, ouvre une activité → roue dentée → <b>Exporter le fichier d'origine</b> (.zip). Importe le .zip tel quel.</li>
-      <li>Liste <b>Activités</b> → bouton <b>Exporter CSV</b> : toutes tes activités en un seul fichier.</li>
-      <li>Tout ton compte : Compte Garmin → <b>Gestion des données → Exporter tes données</b>. Garmin t'envoie un .zip par courriel ; importe-le ici.</li></ol></details>
-    <div class="hint2">Les noms des menus peuvent changer selon la version de l'app de ta montre.</div>
+    <div class="ch"><h2>Ta montre</h2><button type="button" class="add" data-act="watch-import">Importer</button></div>
+    <small class="tl-s">${imported ? `${imported} activité${imported > 1 ? 's' : ''} importée${imported > 1 ? 's' : ''}` : 'COROS · Garmin'}</small>
+    <details class="how"><summary>Comment ?</summary><ol class="steps">
+      <li><b>COROS</b> : ouvre une activité → partager → .fit.</li>
+      <li><b>Garmin</b> : connect.garmin.com → activité → ⚙ → Exporter le fichier d'origine.</li>
+      <li>Tout l'historique Garmin : Compte → Gestion des données → Exporter.</li></ol></details>
   </div>
 
   <div class="card">
@@ -1286,46 +1261,34 @@ function goalCurrent(g) {
 
 // ----- Réglages -----
 function viewReglages() {
-  setTitle('Réglages', 'Tout est chiffré et reste sur cet appareil');
-  return `
-  <div class="card">
-    <h2>Habitudes <button type="button" class="add" data-act="habit-new">＋</button></h2>
-    ${S.habits.map((x) => `<div class="row"><div class="l"><div>${h(x.name)}</div></div><button type="button" class="add" data-act="habit-del" data-v="${x.id}">Retirer</button></div>`).join('') || '<div class="empty">Aucune habitude.</div>'}
+  setTitle('Réglages');
+  const cur = document.documentElement.dataset.theme;
+  return `<div class="set">
+  <div class="slabel">Thème</div>
+  <div class="themes">${THEMES.map(([k, l, acc, bg]) => `<button type="button" data-act="theme" data-v="${k}" class="${cur === k ? 'on' : ''}" style="--sw-acc:${acc};--sw-bg:${bg}"><i></i><span>${l}</span></button>`).join('')}</div>
+  <div class="slabel">Profil</div>
+  <div class="card list">
+    <div class="field"><label>Taille (cm)</label><input type="number" inputmode="decimal" data-set="heightCm" value="${S.settings.heightCm ?? ''}"></div>
+    <div class="field"><label>Eau par jour (ml)</label><input type="number" inputmode="numeric" data-set="waterGoal" value="${S.settings.waterGoal ?? ''}"></div>
   </div>
-  <div class="card">
-    <h2>Profil</h2>
-    <div class="field"><label>Ton prénom (affiché en haut)</label><input type="text" data-sett="name" value="${h(S.settings.name || '')}" placeholder="Prénom"></div>
-    <div class="field"><label>Taille (cm), pour l'IMC</label><input type="number" inputmode="decimal" data-set="heightCm" value="${S.settings.heightCm ?? ''}"></div>
-    <div class="field"><label>Objectif d'eau (ml)</label><input type="number" inputmode="numeric" data-set="waterGoal" value="${S.settings.waterGoal ?? ''}"></div>
+  <div class="slabel">Habitudes</div>
+  <div class="card list">
+    ${S.habits.map((x) => `<div class="row"><div class="l"><div>${h(x.name)}</div></div><button type="button" class="sq" data-act="habit-del" data-v="${x.id}" aria-label="Retirer">${icon('close', 14)}</button></div>`).join('')}
+    <button type="button" class="rowbtn" data-act="habit-new">${icon('plus', 16)} Ajouter</button>
   </div>
-  <div class="card">
-    <h2>Sauvegarde</h2>
-    <div class="muted" style="font-size:14px">Crée un fichier chiffré (ton code est nécessaire pour le rouvrir). Range-le dans Fichiers ou iCloud. Fais-le chaque semaine.</div>
-    <div class="btns"><button type="button" class="btn" data-act="export">Sauvegarder</button><button type="button" class="btn light" data-act="import">Restaurer</button></div>
-    <div class="muted" style="font-size:13px;margin-top:8px">Dernière sauvegarde : ${S.settings.lastBackup ? longDate(S.settings.lastBackup) : 'jamais'}</div>
-    <div class="muted" style="font-size:13px;margin-top:4px">LIFE OS ${APP_VERSION} · ${isStandalone() ? 'app installée' : 'ouverte dans le navigateur'} · mises à jour automatiques</div>
-  </div>
-  <div class="card">
-    <h2>Utiliser sur un autre appareil</h2>
-    <div class="muted" style="font-size:14px">Ordi, iPad ou nouveau téléphone : même lien, mêmes données, toujours chiffrées.</div>
-    <ol class="steps">
-      <li>Ici, touche <b>Sauvegarder</b> : un fichier chiffré est créé.</li>
-      <li>Envoie ce fichier sur l'autre appareil (AirDrop, iCloud Drive, courriel à toi-même).</li>
-      <li>Sur l'autre appareil, ouvre <b>mxmoza.github.io/lifeos-pocket</b> puis touche <b>Restaurer</b> sur le premier écran et entre ton code.</li>
-    </ol>
-    <div class="note">Les appareils ne se synchronisent pas tout seuls, car rien ne passe par un serveur. Pour reprendre les changements de l'autre côté, refais une sauvegarde puis une restauration.</div>
-    <div class="btns"><button type="button" class="btn" data-act="export">Sauvegarder</button><button type="button" class="btn light" data-act="import">Restaurer un fichier</button></div>
-  </div>
-  <div class="card">
-    <h2>Sécurité</h2>
-    <div class="btns"><button type="button" class="btn light" data-act="lock">Verrouiller</button><button type="button" class="btn light" data-act="pin">Changer le code</button></div>
-    <div class="btns" style="grid-template-columns:1fr"><button type="button" class="btn danger" data-act="wipe">Tout effacer</button></div>
-    <div class="muted" style="font-size:13px;margin-top:8px">L'app se verrouille seule après 1 minute en arrière-plan. Sans ton code, personne ne peut lire tes données, même avec le téléphone.</div>
+  <div class="slabel">Données</div>
+  <div class="minibtns"><button type="button" data-act="export">Sauvegarder</button><button type="button" data-act="import">Restaurer</button></div>
+  <div class="slabel">Sécurité</div>
+  <div class="minibtns"><button type="button" data-act="lock">Verrouiller</button><button type="button" data-act="pin">Code</button><button type="button" class="danger" data-act="wipe">Effacer</button></div>
+  <div class="foot">LIFE OS ${APP_VERSION}${S.settings.lastBackup ? ` · sauvegardé le ${shortDate(S.settings.lastBackup)}` : ''}</div>
   </div>`;
 }
 
 // ---------- Formulaires (feuille du bas) ----------
 function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer' }) {
+  panel = null;
+  $('#sheet').classList.remove('panel');
+  if ($('#sheet').open) $('#sheet').close();
   const f = $('#sheetForm');
   f.innerHTML = `<h3>${h(title)}</h3>${fields
     .map((x) => {
@@ -1362,6 +1325,9 @@ function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer' }) {
   $('#sheet').showModal();
 }
 function info(title, html) {
+  panel = null;
+  $('#sheet').classList.remove('panel');
+  if ($('#sheet').open) $('#sheet').close();
   const f = $('#sheetForm');
   f.innerHTML = `<h3>${h(title)}</h3>${html}<div class="btns" style="grid-template-columns:1fr"><button type="button" class="btn" data-sheet="cancel">Fermer</button></div>`;
   f.onsubmit = (e) => e.preventDefault();
@@ -1636,7 +1602,7 @@ const forms = {
 };
 
 // ---------- Actions ----------
-$('#view').addEventListener('click', async (e) => {
+async function onAct(e) {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const { act, f, v } = el.dataset;
@@ -1689,17 +1655,33 @@ $('#view').addEventListener('click', async (e) => {
     case 'calday':
       day = v;
       return go('jour');
-    case 'askq':
-      askA = answer(v);
+    case 'open':
+      return openPanel(v, el);
+    case 'pick':
+      day = v;
       return render();
-    case 'report':
-      return report();
+    case 'theme':
+      S.settings.theme = v;
+      applyTheme(v);
+      save();
+      return render();
+    case 'water-today': {
+      const et = J(today());
+      et.water = Math.max(0, (et.water || 0) + Number(v));
+      save();
+      return render();
+    }
   }
   const e0 = J();
   switch (act) {
     case 'day':
       day = addDays(day, Number(v));
       return render();
+    case 'inc': {
+      if (e0[f] == null && f === 'sleep') e0[f] = 7;
+      else e0[f] = Math.max(0, Math.round(((Number(e0[f]) || 0) + Number(v)) * 100) / 100);
+      break;
+    }
     case 'tog':
       e0[f] = !e0[f];
       break;
@@ -1782,13 +1764,11 @@ $('#view').addEventListener('click', async (e) => {
   }
   save();
   render();
-});
-$('#view').addEventListener('change', (e) => {
+}
+$('#view').addEventListener('click', onAct);
+$('#sheetForm').addEventListener('click', onAct);
+function onChange(e) {
   const el = e.target;
-  if (el.id === 'dayPick' && el.value) {
-    day = el.value;
-    return render();
-  }
   if (el.dataset.j) {
     const f = el.dataset.j;
     J()[f] = el.type === 'number' ? num(el.value) : el.value;
@@ -1808,7 +1788,9 @@ $('#view').addEventListener('change', (e) => {
     donutDays = Number(el.value);
     render();
   }
-});
+}
+$('#view').addEventListener('change', onChange);
+$('#sheetForm').addEventListener('change', onChange);
 $('#view').addEventListener('submit', (e) => {
   if (e.target.dataset.form === 'task') {
     e.preventDefault();
@@ -1822,20 +1804,16 @@ $('#view').addEventListener('submit', (e) => {
     $('#view .quick input')?.focus();
     return toast('Tâche ajoutée ✓');
   }
-  if (e.target.dataset.form !== 'ask') return;
-  e.preventDefault();
-  const q = e.target.q.value.trim();
-  if (!q) return;
-  askA = answer(q);
-  render();
 });
-$('#view').addEventListener('input', (e) => {
+function onInput(e) {
   const el = e.target;
   if (el.dataset.j && el.type !== 'number') {
     J()[el.dataset.j] = el.value;
     save();
   }
-});
+}
+$('#view').addEventListener('input', onInput);
+$('#sheetForm').addEventListener('input', onInput);
 
 // ---------- Sauvegarde / restauration ----------
 async function exportBackup() {
@@ -1997,7 +1975,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '3.0';
+const APP_VERSION = '4.0';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
