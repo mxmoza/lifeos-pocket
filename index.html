@@ -11,6 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="LIFE OS">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>LIFE OS</title>
@@ -79,7 +80,9 @@ button:focus-visible,[role=button]:focus-visible{outline:2px solid var(--acc-hi)
 
 /* ================= Verrou ================= */
 #lock{position:fixed;inset:0;background:radial-gradient(120% 70% at 50% 0%,rgba(var(--acc-rgb),.18),var(--bg) 65%);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:calc(var(--safe-top) + 20px) 24px calc(var(--safe-bottom) + 20px);z-index:50}
-#lock .lg{width:56px;height:56px;border-radius:18px;background:var(--grad);color:var(--on-acc);display:grid;place-items:center;box-shadow:0 14px 40px -8px rgba(var(--acc-rgb),.6);animation:float 4s ease-in-out infinite}
+#lock .lg{width:64px;height:64px;border-radius:18px;box-shadow:0 14px 40px -10px rgba(0,0,0,.55);animation:float 4s ease-in-out infinite}
+#lock .lg svg,#nav .logo svg{display:block;width:100%;height:100%}
+#lock h1 svg{display:block;height:22px;width:auto;color:var(--ink)}
 @keyframes float{50%{transform:translateY(-5px)}}
 #lock h1{margin:0;font-size:22px;letter-spacing:2px;font-weight:700}
 #lock p{margin:0;color:var(--muted);text-align:center;min-height:22px}
@@ -126,7 +129,7 @@ main{padding:2px 14px calc(110px + var(--safe-bottom))}
 @media (min-width:900px){
   body{padding-left:108px}
   #nav{left:18px;top:50%;bottom:auto;transform:translateY(-50%);width:78px;flex-direction:column;align-items:center;gap:8px;padding:14px 0;border-radius:28px}
-  #nav .logo{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:var(--grad);color:var(--on-acc);margin-bottom:14px;box-shadow:0 10px 24px -8px rgba(var(--acc-rgb),.7)}
+  #nav .logo{display:block;width:42px;height:42px;border-radius:12px;overflow:hidden;margin-bottom:14px;box-shadow:0 10px 24px -10px rgba(0,0,0,.6)}
   #nav button{flex:none;width:62px;height:58px;padding:0;border-radius:17px;font-size:10.5px}
   #nav .navlock{display:flex;margin-top:10px;height:46px}
   #nav .navlock span{display:none}
@@ -683,7 +686,7 @@ html[data-dir=back]::view-transition-new(root){animation-name:vt-in-b}
 <div class="aura" aria-hidden="true"></div>
 <div id="lock">
   <div class="lg" id="lockLogo"></div>
-  <h1>LIFE OS</h1>
+  <h1 id="lockWord" aria-label="lifeos"></h1>
   <p id="lockMsg">Chargement…</p>
   <div class="dots" id="dots"></div>
   <div class="pad" id="pad"></div>

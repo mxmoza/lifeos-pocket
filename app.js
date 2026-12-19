@@ -432,7 +432,11 @@ const icon = (n, s = 20) =>
   `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
 $('#bellIc').innerHTML = icon('bell', 19);
 $('#gear').innerHTML = icon('gear', 19);
-$('#lockLogo').innerHTML = icon('logo', 28);
+// Logo : la boucle (thème Sable) et l'écriture « lifeos »
+const MARK = '<svg viewBox="0 0 120 120" aria-hidden="true"><rect width="120" height="120" rx="27" fill="#F3EEE6"/><path d="M60 60C48 42 26 42 26 60C26 78 48 78 60 60C72 42 94 42 94 60C94 78 72 78 60 60Z" fill="none" stroke="#1F1B16" stroke-width="9" stroke-linejoin="round"/><circle cx="94" cy="60" r="6" fill="#FF8A65"/></svg>';
+const WORD = '<svg viewBox="62 -807 3274 822" aria-hidden="true"><path fill="currentColor" d="M63 -770H230V0H63ZM356 -575 439 -559 523 -575V0H356ZM439 -634Q394 -634 366 -657Q337 -681 337 -720Q337 -760 366 -783Q394 -807 439 -807Q485 -807 513 -783Q541 -760 541 -720Q541 -681 513 -657Q485 -634 439 -634ZM1023 -659Q953 -659 922 -631Q891 -604 891 -543V0H724V-532Q724 -610 755 -667Q785 -723 847 -754Q910 -785 1003 -785Q1046 -785 1080 -779Q1114 -772 1149 -761V-635Q1120 -647 1089 -653Q1058 -659 1023 -659ZM605 -400V-526H1137V-400ZM1533 15Q1432 15 1353 -23Q1273 -60 1228 -128Q1182 -196 1182 -286Q1182 -375 1226 -442Q1269 -509 1345 -546Q1421 -584 1518 -584Q1617 -584 1688 -540Q1759 -497 1798 -418Q1836 -339 1836 -232H1316V-343H1746L1681 -303Q1677 -353 1656 -388Q1636 -423 1601 -442Q1566 -461 1519 -461Q1468 -461 1431 -440Q1393 -420 1372 -383Q1352 -347 1352 -298Q1352 -239 1378 -197Q1404 -155 1454 -133Q1504 -111 1575 -111Q1639 -111 1704 -129Q1769 -148 1821 -182V-70Q1765 -30 1690 -7Q1616 15 1533 15ZM2260 15Q2154 15 2074 -22Q1994 -60 1949 -128Q1904 -195 1904 -284Q1904 -374 1949 -441Q1994 -509 2074 -546Q2154 -584 2260 -584Q2366 -584 2446 -546Q2526 -509 2571 -441Q2615 -374 2615 -284Q2615 -195 2571 -128Q2526 -60 2446 -22Q2366 15 2260 15ZM2260 -112Q2318 -112 2360 -133Q2401 -154 2424 -192Q2446 -231 2446 -284Q2446 -338 2424 -376Q2401 -415 2360 -436Q2318 -457 2260 -457Q2203 -457 2161 -436Q2119 -415 2096 -376Q2074 -338 2074 -284Q2074 -231 2096 -192Q2119 -154 2161 -133Q2203 -112 2260 -112ZM3335 -179Q3335 -118 3300 -74Q3264 -30 3194 -8Q3124 15 3023 15Q2919 15 2842 -11Q2765 -36 2722 -83Q2679 -130 2676 -192H2846Q2852 -164 2876 -143Q2900 -123 2938 -112Q2977 -101 3028 -101Q3099 -101 3136 -117Q3172 -133 3172 -165Q3172 -188 3146 -200Q3121 -212 3053 -218L2947 -226Q2852 -234 2796 -258Q2740 -282 2717 -318Q2693 -355 2693 -399Q2693 -460 2731 -501Q2769 -542 2837 -563Q2906 -584 2996 -584Q3088 -584 3160 -559Q3232 -534 3276 -490Q3319 -446 3325 -388H3155Q3151 -409 3132 -428Q3114 -446 3079 -458Q3044 -470 2988 -470Q2925 -470 2891 -455Q2857 -441 2857 -412Q2857 -392 2878 -380Q2899 -367 2956 -362L3094 -351Q3186 -343 3239 -321Q3292 -298 3314 -262Q3335 -226 3335 -179Z"/></svg>';
+$('#lockLogo').innerHTML = MARK;
+$('#lockWord').innerHTML = WORD;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ---------- Thèmes ----------
@@ -470,7 +474,7 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let navBuilt = false;
 function buildNav() {
   $('#nav').innerHTML =
-    `<div class="logo">${icon('logo', 22)}</div><span class="ind" aria-hidden="true"></span>` +
+    `<div class="logo" title="lifeos">${MARK}</div><span class="ind" aria-hidden="true"></span>` +
     TABS.map(([id, ic, label]) => `<button type="button" data-tab="${id}" title="${label}" aria-label="${label}">${icon(ic, 22)}<span>${label}</span></button>`).join('') +
     `<button type="button" class="navlock" data-tab="__lock" title="Verrouiller" aria-label="Verrouiller">${icon('lock', 22)}</button>`;
   navBuilt = true;
@@ -3125,7 +3129,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.10';
+const APP_VERSION = '4.11';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
