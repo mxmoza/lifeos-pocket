@@ -82,6 +82,8 @@ const LifeSync = (() => {
   async function gh(token, path, opts = {}) {
     const res = await fetch(API + path, {
       ...opts,
+      // keepalive : l'envoi peut finir même si on quitte l'app juste après (petits envois seulement)
+      keepalive: !!opts.body && opts.body.length < 60000,
       cache: 'no-store',
       headers: {
         Accept: 'application/vnd.github+json',
@@ -126,6 +128,17 @@ const LifeSync = (() => {
   async function version(cfg) {
     const g = await gh(cfg.token, `/gists/${cfg.gist}/commits?per_page=1`);
     return g?.[0]?.version || '';
+  }
+  // Vérification légère : 304 (« rien de neuf ») ne compte pas dans les limites de GitHub.
+  async function latest(cfg, etag) {
+    const res = await fetch(`${API}/gists/${cfg.gist}/commits?per_page=1`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', Authorization: `Bearer ${cfg.token}`, ...(etag ? { 'If-None-Match': etag } : {}) },
+    });
+    if (res.status === 304) return { same: true, etag };
+    if (!res.ok) throw Object.assign(new Error(`GitHub ${res.status}`), { status: res.status });
+    const j = await res.json();
+    return { version: j?.[0]?.version || '', etag: res.headers.get('ETag') || '' };
   }
   async function push(cfg, data) {
     const g = await gh(cfg.token, `/gists/${cfg.gist}`, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content: await seal(data, cfg.key) } } }) });
@@ -185,6 +198,6 @@ const LifeSync = (() => {
   }
   const drop = (cfg, id) => gh(cfg.token, `/gists/${id}`, { method: 'DELETE' }).catch(() => {});
 
-  return { merge, eq, stable, create, pull, push, version, checkToken, offer, join, drop, cleanCode };
+  return { merge, eq, stable, create, pull, push, version, latest, checkToken, offer, join, drop, cleanCode };
 })();
 if (typeof module !== 'undefined') module.exports = LifeSync;
