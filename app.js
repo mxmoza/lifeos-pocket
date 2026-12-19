@@ -115,6 +115,7 @@ let SALT = null;
 let tab = 'accueil';
 let day = today();
 let hiddenAt = 0;
+let pasteWait = 0;
 
 function blank() {
   return {
@@ -382,6 +383,9 @@ function enter() {
   countUp();
   if (navigator.storage?.persist) navigator.storage.persist();
   syncSoon(400);
+  // Retour d'AccèsD après un verrouillage : on rouvre la fenêtre « Coller »
+  if (pasteWait && Date.now() - pasteWait < 15 * 60 * 1000) setTimeout(bankPasteSheet, 300);
+  pasteWait = 0;
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -1693,6 +1697,7 @@ function viewReglages() {
 // ---------- Formulaires (feuille du bas) ----------
 function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer', intro = '' }) {
   panel = null;
+  pasteWait = 0;
   $('#sheet').classList.remove('panel');
   if ($('#sheet').open) $('#sheet').close();
   const f = $('#sheetForm');
@@ -1720,7 +1725,7 @@ function sheet({ title, fields, onSave, onDelete, saveLabel = 'Enregistrer', int
   };
   f.onclick = (e) => {
     const a = e.target.dataset.sheet;
-    if (a === 'cancel') $('#sheet').close();
+    if (a === 'cancel') ($('#sheet').close(), (pasteWait = 0));
     if (a === 'del' && confirm('Supprimer ?')) {
       onDelete();
       $('#sheet').close();
@@ -2002,19 +2007,48 @@ async function syncJoin(code) {
 }
 
 // ----- Import Desjardins (fichier CSV ou OFX d'AccèsD) -----
+const BANK_ALT = `<div class="altw"><b>Deux solutions sans fichier sur l'iPhone :</b>
+  <button type="button" class="addopt" data-act="bank-paste"><span>${icon('file', 20)}</span><b>Coller les transactions</b><small>Copie la liste dans AccèsD, colle-la ici</small></button>
+  <div class="note"><b>Sur l'ordinateur</b> : télécharge le CSV dans AccèsD, ouvre LIFE OS sur l'ordi → Argent → <b>＋</b> → Importer (ou <b>glisse le fichier</b> sur la fenêtre). La synchro l'envoie au téléphone en quelques secondes.</div></div>`;
+function bankPasteSheet() {
+  sheet({
+    title: 'Coller les transactions',
+    saveLabel: 'Importer',
+    intro: `<ol class="steps">
+      <li>Dans <b>AccèsD</b> (Safari), ouvre ton compte pour voir la <b>liste des transactions</b>. Ou ouvre le fichier CSV/OFX téléchargé.</li>
+      <li>Appuie longuement sur le texte → <b>Tout sélectionner</b> → <b>Copier</b>.</li>
+      <li>Reviens ici (si l'app demande ton code, cette fenêtre se rouvre) et touche <b>Coller</b>, puis <b>Importer</b>.</li></ol>
+      <button type="button" class="btn light pastebtn" data-act="paste-clip">${icon('down', 16)} Coller</button>`,
+    fields: [{ name: 'txt', label: 'Transactions', type: 'textarea', value: '' }],
+    onSave(v) {
+      pasteWait = 0;
+      const accts = BankImport.parseText(v.txt);
+      if (!accts.length || !accts.some((a) => a.txs.length)) {
+        toast('Aucune transaction trouvée : il faut des dates et des montants');
+        return false;
+      }
+      hiddenAt = 0;
+      setTimeout(() => bankRoute(accts), 60);
+    },
+  });
+  pasteWait = Date.now();
+}
 const BANK_HOW = `<details class="howto"><summary>Comment obtenir le fichier ?</summary><ol>
   <li>Ouvre <b>AccèsD dans Safari</b> (desjardins.com), pas dans l'app Desjardins.</li>
   <li><b>Rechercher des transactions</b> → <b>téléchargez la liste de transactions</b>.</li>
   <li>Choisis la période, coche <b>tous tes comptes et ta carte</b>, format <b>CSV</b> (ou OFX), puis <b>Télécharger</b>.</li>
   <li>Reviens ici : <b>＋</b> → <b>Importer un relevé</b> → dossier <b>Téléchargements</b>.</li>
-  <li>Pour <b>Koho</b> : dans l'app Koho, profil → Réglages → <b>Documents</b> → <b>Monthly statements</b>, choisis le mois et le format <b>CSV</b>. Koho ne fournit que les mois terminés.</li></ol>
-  <small>Le fichier est lu sur ton téléphone seulement. Réimporter la même période n'ajoute aucun doublon.</small></details>`;
+  <li>Pour <b>Koho</b> : dans l'app Koho, profil → Réglages → <b>Documents</b> → <b>Monthly statements</b>, choisis le mois et le format <b>CSV</b>. Koho ne fournit que les mois terminés.</li>
+  <li><b>Plus simple :</b> fais-le sur l'<b>ordinateur</b> (télécharge le CSV, puis glisse-le sur LIFE OS ouvert dans Argent). La synchro l'envoie au téléphone.</li>
+  <li>Le fichier ne s'ouvre pas sur l'iPhone ? Utilise <b>Coller les transactions</b>.</li></ol>
+  <small>Le fichier est lu sur ton appareil seulement. Réimporter la même période n'ajoute aucun doublon.</small></details>`;
 function moneyAdd() {
   const last = S.settings.lastBankImport;
   info(
     'Ajouter',
     `<div class="addch">
       <button type="button" class="addopt" data-act="bank-import"><span>${icon('bank', 22)}</span><b>Importer un relevé</b><small>${last ? `Dernier import : ${shortDate(last)}` : 'Fichier CSV ou OFX (Desjardins, Koho)'}</small></button>
+      <button type="button" class="addopt" data-act="bank-paste"><span>${icon('file', 22)}</span><b>Coller les transactions</b><small>Copiées depuis AccèsD ou depuis le fichier</small></button>
       <button type="button" class="addopt" data-act="tx-new"><span>${icon('plus', 22)}</span><b>Transaction</b><small>Dépense, revenu ou virement</small></button>
     </div>${BANK_HOW}`,
   );
@@ -2057,7 +2091,8 @@ const BANK_WHY = {
   html: 'C\'est une <b>page web</b>, pas le relevé : la banque a sans doute affiché une page (session expirée ou erreur) au lieu du fichier. Reconnecte-toi à AccèsD dans Safari et télécharge-le de nouveau.',
   'ofx-vide': 'C\'est bien un fichier <b>OFX</b>, mais il ne contient <b>aucune opération</b> ni solde. Choisis une période plus longue au moment du téléchargement.',
   'ofx-illisible': 'C\'est bien un fichier <b>OFX</b> avec des opérations, mais leur format n\'est pas encore pris en charge. Fais une capture de ce message et envoie-la à Claude.',
-  erreur: 'Le fichier n\'a pas pu être lu. Télécharge-le de nouveau.',
+  erreur: 'Le fichier n\'a pas pu être lu. Télécharge-le de nouveau, ou utilise une des solutions ci-dessous.',
+  lecture: 'L\'iPhone n\'a <b>pas réussi à ouvrir</b> ce fichier (« fichier introuvable » : souvent il est resté dans iCloud ou le téléchargement n\'est pas fini). Utilise une des deux solutions ci-dessous : elles marchent sans passer par Fichiers.',
   texte: 'Ce fichier ne ressemble pas à un export de transactions. Il faut le fichier <b>.csv</b> ou <b>.ofx</b> téléchargé depuis AccèsD (ou Koho).',
 };
 async function bankFiles(files) {
@@ -2084,17 +2119,21 @@ async function bankFiles(files) {
         }
       }
     } catch (e) {
-      whyBad.push('erreur');
+      whyBad.push(/NotFound|NotReadable|Security|Abort/i.test(e?.name || '') ? 'lecture' : 'erreur');
       console.warn('Import bancaire', e);
     }
   }
   const accts = [...byKey.values()];
   if (!accts.length) {
     const why = BANK_WHY[whyBad[0]] || BANK_WHY.texte;
-    return info('Fichier non reconnu', `<div class="note">Fichier choisi : <b>${h(seenFiles.join(', '))}</b><br>${why}</div>${BANK_HOW}`);
+    return info('Fichier non reconnu', `<div class="note">Fichier choisi : <b>${h(seenFiles.join(', '))}</b><br>${why}</div>${BANK_ALT}${BANK_HOW}`);
   }
+  bankRoute(accts);
+}
+// Texte collé : on demande toujours à quel compte il appartient (il n'a pas de numéro de compte)
+function bankRoute(accts) {
   const map = (S.settings.bankMap ||= {});
-  const need = accts.filter((a) => !(map[a.key] && byId(S.accounts, map[a.key])));
+  const need = accts.filter((a) => a.key.startsWith('colle|') || !(map[a.key] && byId(S.accounts, map[a.key])));
   if (!need.length) {
     const r = bankApply(accts);
     save();
@@ -2108,7 +2147,7 @@ async function bankFiles(files) {
       name: 'a' + i,
       label: `${a.kind}${a.last ? ` ···${a.last}` : ''} · ${a.txs.length} opération${a.txs.length > 1 ? 's' : ''}${a.balance != null ? ` · solde ${fmt$(a.balance)}` : ''}`,
       type: 'select',
-      value: bankGuessAcc(a),
+      value: a.key.startsWith('colle|') && map[a.key] && byId(S.accounts, map[a.key]) ? map[a.key] : bankGuessAcc(a),
       options: [['new', `＋ Nouveau compte : ${bankName(a, accts)}`], ...accOpts(), ['skip', 'Ne pas importer']],
     })),
     onSave(v) {
@@ -2689,6 +2728,18 @@ async function onAct(e) {
     }
     case 'tx-new': return forms.tx();
     case 'money-add': return moneyAdd();
+    case 'bank-paste': return bankPasteSheet();
+    case 'paste-clip':
+      hiddenAt = 0;
+      return navigator.clipboard?.readText
+        ? navigator.clipboard.readText().then(
+            (t) => {
+              $('#f_txt').value = t || '';
+              if (!t) toast('Le presse-papiers est vide');
+            },
+            () => toast('Appuie longuement dans la case, puis « Coller »'),
+          )
+        : toast('Appuie longuement dans la case, puis « Coller »');
     case 'sync-first': return syncFirstSheet();
     case 'sync-join': return syncJoinSheet();
     case 'sync-pair': return syncPair();
@@ -2960,6 +3011,26 @@ $('#restoreBtn').addEventListener('click', () => $('#importFile').click());
 
 // ---------- Démarrage ----------
 // Import des montres
+// Ordinateur : glisser un relevé sur la fenêtre
+document.addEventListener('dragover', (e) => {
+  if (!S || !e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dropping');
+});
+document.addEventListener('drop', async (e) => {
+  document.body.classList.remove('dropping');
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!S || !files.length) return;
+  e.preventDefault();
+  if (blurMoney() && !moneyOpen) {
+    await openMoney();
+    if (!moneyOpen) return;
+  }
+  bankFiles(files);
+});
 $('#bankFile').addEventListener('change', (e) => {
   const files = [...e.target.files];
   e.target.value = '';
@@ -3054,7 +3125,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 // Mises à jour automatiques
-const APP_VERSION = '4.9';
+const APP_VERSION = '4.10';
 if ('serviceWorker' in navigator) {
   let hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

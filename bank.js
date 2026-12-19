@@ -241,6 +241,96 @@ const BankImport = (() => {
     return 'texte';
   }
 
+  // ---------- Texte collé (page AccèsD copiée, ou contenu du fichier) ----------
+  const MOIS = { jan: 1, fev: 2, fevr: 2, feb: 2, mar: 3, mars: 3, avr: 4, apr: 4, mai: 5, may: 5, juin: 6, jun: 6, juil: 7, jul: 7, aou: 8, aout: 8, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+  const DATE_RE = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})|(\d{1,2})(?:er)?\s+(janv?|fevr?|feb|mars?|avr|apr|mai|may|juin|jun|juil|jul|aout|aou|aug|sept?|oct|nov|dec)[a-z]*\.?(?:\s+(\d{4}))?/i;
+  function pastedDate(line, now) {
+    const m = strip(line).match(DATE_RE);
+    if (!m) return null;
+    // strip() garde la longueur d'un texte NFC : la position sert à retirer la date du texte d'origine
+    const rest = line.slice(0, m.index) + ' ' + line.slice(m.index + m[0].length);
+    if (m[1]) return { d: day(`${m[1]}-${m[2]}-${m[3]}`), rest };
+    if (m[4]) return { d: day(`${m[4]}/${m[5]}/${m[6]}`), rest };
+    const mo = MOIS[m[8].toLowerCase()] || MOIS[m[8].toLowerCase().slice(0, 3)];
+    if (!mo) return null;
+    let y = Number(m[9]) || now.getFullYear();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    let iso = `${y}-${pad2(mo)}-${pad2(m[7])}`;
+    if (!m[9] && iso > now.toISOString().slice(0, 10)) iso = `${y - 1}-${pad2(mo)}-${pad2(m[7])}`;
+    return { d: iso, rest };
+  }
+  const AMT_RE = /(?:[-−–+]\s?)?\(?\$?\s?\d{1,3}(?:[ \u00a0\u202f,.]\d{3})*[.,]\d{2}\)?(?:\s?\$)?(?:\s?(?:CR|DR))?/g;
+  function parsePasted(text, now = new Date()) {
+    const lines = text.normalize('NFC').split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+    // Tableau copié avec en-tête (cellules séparées par des tabulations)
+    if (lines.some((l) => l.includes('\t'))) {
+      const acc = parseHeader(lines.map((l) => l.split('\t').map((c) => c.trim())), 'colle');
+      if (acc.length) {
+        for (const a of acc) (a.key = 'colle|' + a.key), (a.kind = a.kind === 'Compte' ? 'Chèque' : a.kind), (a.label = 'Transactions collées');
+        for (const a of acc) for (const t of a.txs) t.id = 'colle|' + t.id;
+        return acc;
+      }
+    }
+    // Sinon : un bloc par date (sur mobile, chaque case du tableau est sur sa propre ligne)
+    const blocks = [];
+    for (const l of lines) {
+      const d = pastedDate(l, now);
+      if (d && d.d) blocks.push({ date: d.d, text: d.rest });
+      else if (blocks.length) blocks[blocks.length - 1].text += ' | ' + l;
+    }
+    const rows = [];
+    for (const b of blocks) {
+      const am = [...b.text.matchAll(AMT_RE)].map((m) => m[0]).filter((x) => /\d[.,]\d{2}/.test(x));
+      if (!am.length) continue;
+      const vals = am.map((x) => {
+        const neg = /^[-−–]|\(|DR$/i.test(x.trim());
+        const pos = /^\+|CR$/i.test(x.trim());
+        const v = Math.abs(money(x.replace(/[−–]/g, '-').replace(/CR|DR|[()+-]/gi, '')) || 0);
+        return { v, neg, pos };
+      });
+      let desc = b.text;
+      for (const x of am) desc = desc.replace(x, ' ');
+      desc = desc.replace(/\|/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–:]+|[\s\-–:]+$/g, '').trim();
+      rows.push({ date: b.date, a: vals[0], bal: vals.length > 1 ? vals[vals.length - 1].v : null, desc });
+    }
+    if (!rows.length) return [];
+    // Signe : d'après le solde qui suit chaque ligne (ordre de la page, récent d'abord ou ancien d'abord)
+    const fits = (dir) => rows.filter((r, i) => {
+      const p = rows[i + dir];
+      return r.bal != null && p && p.bal != null && Math.abs(Math.abs(r.bal - p.bal) - r.a.v) < 0.011;
+    }).length;
+    const dir = fits(1) >= fits(-1) ? 1 : -1; // 1 : récent d'abord
+    const n = {};
+    const txs = rows.map((r, i) => {
+      let sign;
+      const p = rows[i + dir];
+      if (r.a.neg) sign = -1;
+      else if (r.a.pos) sign = 1;
+      else if (r.bal != null && p && p.bal != null && Math.abs(Math.abs(r.bal - p.bal) - r.a.v) < 0.011) sign = r.bal >= p.bal ? 1 : -1;
+      else sign = /\b(depot|credit|remboursement|paie|salaire|recu|interac recu|virement recu|deposit|refund)\b/i.test(strip(r.desc)) ? 1 : -1;
+      const amt = Math.round(sign * r.a.v * 100) / 100;
+      const k = `${r.date}|${amt}|${strip(r.desc).toUpperCase().slice(0, 24)}`;
+      n[k] = (n[k] || 0) + 1;
+      return { date: r.date, amt, desc: r.desc, id: `colle|${k}|${n[k]}` };
+    }).filter((t) => t.amt);
+    const withBal = rows.filter((r) => r.bal != null);
+    const latest = withBal.length ? withBal.reduce((a, b) => (b.date > a.date || (b.date === a.date && dir === -1) ? b : a)) : null;
+    return [{ key: 'colle|releve', kind: 'Chèque', label: 'Transactions collées', last: '', txs, balance: latest ? latest.bal : null, balDate: latest ? latest.date : null }];
+  }
+  // Texte collé : contenu d'un fichier CSV/OFX, ou page copiée
+  function parseText(text) {
+    const t = String(text || '').trim();
+    if (!t) return [];
+    const r = parse(t, 'colle');
+    if (r.accounts.length) {
+      // Tableau collé sans numéro de compte : on demandera à quel compte il appartient
+      for (const a of r.accounts)
+        if (a.key === 'csv|colle') Object.assign(a, { key: 'colle|releve', kind: a.kind === 'Compte' ? 'Chèque' : a.kind, label: 'Transactions collées' });
+      return r.accounts;
+    }
+    return parsePasted(t);
+  }
+
   function parse(buf, name = '') {
     const text = decode(buf);
     if (/<(?:\w+:)?OFX>|<(?:\w+:)?STMTTRN>|OFXHEADER\s*:/i.test(text)) return { format: 'OFX', accounts: parseOfx(text) };
@@ -292,6 +382,6 @@ const BankImport = (() => {
   const isTransfer = (desc) => /virement|transfert|transfer|paiement.*(visa|carte|master|marge)|visa desjardins|remboursement.*(carte|marge)|payment.*(thank|merci)|paiement.*merci|merci.*paiement|^paiement$|^payment$|paiement recu|retrait.*(epargne|ceti|celi)/i.test(strip(desc));
   const isCardPayment = (desc) => /visa|mastercard|carte de credit|paiement.*carte|payment.*thank|paiement recu|merci/i.test(strip(desc));
 
-  return { parse, sniff, merchant, guess, isTransfer, isCardPayment, money, day, debtKind };
+  return { parse, parseText, sniff, merchant, guess, isTransfer, isCardPayment, money, day, debtKind };
 })();
 if (typeof module !== 'undefined') module.exports = BankImport;
